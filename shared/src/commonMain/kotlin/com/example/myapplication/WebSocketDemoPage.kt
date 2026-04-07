@@ -6,7 +6,9 @@ import com.tencent.kuikly.core.reactive.handler.*
 import com.tencent.kuikly.core.views.*
 import com.tencent.kuikly.core.views.compose.Button
 import com.example.myapplication.base.BasePager
-import com.tencent.kuiklybase.websocket.*
+import com.tencent.kuiklybase.websocket.WebSocketManager
+import com.tencent.kuiklybase.websocket.WebSocketState
+import com.tencent.kuiklybase.websocket.HeartbeatType
 
 /**
  * WebSocket Demo 页面
@@ -153,7 +155,7 @@ internal class WebSocketDemoPage : BasePager() {
                 }
             }
 
-            Scroll {
+            Scroller {
                 attr {
                     flex(1f)
                 }
@@ -176,7 +178,7 @@ internal class WebSocketDemoPage : BasePager() {
                         View {
                             attr {
                                 flexDirectionRow()
-                                flexWrap(FlexWrap.WRAP)
+                                flexWrapWrap()
                             }
                             ActionButton("连接", 0xFF4CAF50) {
                                 ctx.wsManager.connect()
@@ -213,8 +215,7 @@ internal class WebSocketDemoPage : BasePager() {
                                 attr {
                                     flex(1f)
                                     height(40f)
-                                    borderWidth(1f)
-                                    borderColor(Color(0xFFDDDDDD))
+                                    border(Border(1f, BorderStyle.SOLID, Color(0xFFDDDDDD)))
                                     borderRadius(8f)
                                 }
                                 Input {
@@ -244,7 +245,7 @@ internal class WebSocketDemoPage : BasePager() {
 
                     // === 配置信息区域 ===
                     SectionView("当前配置") {
-                        ConfigRow("URL", wsUrl)
+                        ConfigRow("URL", ctx.wsUrl)
                         ConfigRow("协议", "WSS (TLS/SSL 加密)")
                         ConfigRow("心跳间隔", "${ctx.wsManager.config.heartbeatOptions.intervalMs / 1000}s")
                         ConfigRow("最大丢失 Pong", "${ctx.wsManager.config.heartbeatOptions.maxMissedPongs} 次")
@@ -265,7 +266,7 @@ internal class WebSocketDemoPage : BasePager() {
                             }
                             Text {
                                 attr {
-                                    text({ ctx.messageLog })
+                                    text(ctx.messageLog)
                                     fontSize(11f)
                                     color(Color(0xFF666666))
                                 }
@@ -279,10 +280,11 @@ internal class WebSocketDemoPage : BasePager() {
 
     // ===== 辅助方法 =====
 
+    private var logSeq = 0
+
     private fun appendLog(text: String) {
-        val timestamp = kotlin.system.getTimeMillis()
-        val time = formatTime(timestamp)
-        messageLog = "[$time] $text\n$messageLog"
+        logSeq++
+        messageLog = "[#${logSeq}] $text\n$messageLog"
         // 限制日志长度
         if (messageLog.length > 5000) {
             messageLog = messageLog.substring(0, 5000)
@@ -301,13 +303,6 @@ internal class WebSocketDemoPage : BasePager() {
             WebSocketState.DISCONNECTED -> "已断开"
             WebSocketState.CLOSED -> "已关闭"
         }
-    }
-
-    private fun formatTime(timestamp: Long): String {
-        val seconds = (timestamp / 1000) % 60
-        val minutes = (timestamp / 60000) % 60
-        val hours = (timestamp / 3600000) % 24
-        return "${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}"
     }
 
     override fun pageDidDisappear() {
@@ -343,8 +338,7 @@ private fun ViewContainer<*, *>.SectionView(
                 padding(12f)
                 backgroundColor(Color(0xFFFAFAFA))
                 borderRadius(8f)
-                borderWidth(1f)
-                borderColor(Color(0xFFEEEEEE))
+                border(Border(1f, BorderStyle.SOLID, Color(0xFFEEEEEE)))
             }
             content()
         }
@@ -374,7 +368,7 @@ private fun ViewContainer<*, *>.StatusRow(
         }
         Text {
             attr {
-                text(value)
+                text(value())
                 fontSize(13f)
                 color(Color(0xFF333333))
             }

@@ -81,9 +81,9 @@ class WebSocketConfig {
 
     // ===== DSL 分组属性 =====
 
-    internal val heartbeatOptions = HeartbeatOptions()
-    internal val reconnectOptions = ReconnectOptions()
-    internal val qosOptions = QoSOptions()
+    val heartbeatOptions = HeartbeatOptions()
+    val reconnectOptions = ReconnectOptions()
+    val qosOptions = QoSOptions()
 
     /** 心跳配置分组 */
     fun heartbeat(block: HeartbeatOptions.() -> Unit) {

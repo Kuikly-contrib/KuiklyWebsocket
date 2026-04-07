@@ -55,4 +55,21 @@ interface WebSocketNativeBridge {
      * @param timerId 定时器唯一标识
      */
     fun stopTimer(timerId: String)
+
+    /**
+     * 注册网络状态监听
+     *
+     * 原生端应监听系统网络状态变化（如 Android ConnectivityManager、iOS NWPathMonitor），
+     * 当网络状态发生变化时，通过 callback 通知 KMP 层。
+     *
+     * @param callback 网络状态变化回调，参数含义：
+     *   - isAvailable: 当前网络是否可用
+     *   - networkType: 网络类型标识（"wifi" / "cellular" / "ethernet" / "unknown" / "none"）
+     */
+    fun registerNetworkListener(callback: (isAvailable: Boolean, networkType: String) -> Unit)
+
+    /**
+     * 注销网络状态监听，释放资源
+     */
+    fun unregisterNetworkListener()
 }

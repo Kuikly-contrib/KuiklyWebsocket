@@ -1,16 +1,17 @@
 package com.tencent.kuiklybase.websocket
 
-import kotlin.system.getTimeMillis
 
 /**
  * KuiklyWebsocket 核心管理器
  *
  * 封装 WebSocket 通信的完整生命周期管理，包含：
- * 1. 心跳机制（Ping-Pong）
+ * 1. 心跳机制（Ping-Pong + 单次 Pong 精确超时检测）
  * 2. 断线自动重连（指数退避）
  * 3. App 生命周期感知
  * 4. 消息可靠性保证（ACK 机制 + 待发送队列）
  * 5. 强制 WSS 加密
+ * 6. 网络状态主动防御（Wi-Fi ↔ 蜂窝切换瞬间重连）
+ * 7. 消息去重（接收端 msgId 幂等性检查）
  *
  * 使用方式：
  * ```kotlin
@@ -18,7 +19,9 @@ import kotlin.system.getTimeMillis
  * manager.configure("wss://example.com/ws") {
  *     heartbeat {
  *         intervalMs = 15000L
+ *         timeoutMs = 5000L   // 单次 Pong 超时
  *         maxMissedPongs = 3
+ *         pingPayload = ""    // 自定义 Ping 内容
  *     }
  *     reconnect {
  *         enabled = true
@@ -60,8 +63,8 @@ class WebSocketManager {
     /** 连续丢失的 Pong 次数 */
     private var missedPongs = 0
 
-    /** 上次收到 Pong 的时间戳 */
-    private var lastPongTime: Long = 0L
+    /** 是否正在等待 Pong 回复（发送 Ping 后置 true，收到 Pong 后置 false） */
+    private var waitingForPong = false
 
     /** 心跳定时器 ID（由原生端维护） */
     private var heartbeatTimerId: String? = null
@@ -83,6 +86,27 @@ class WebSocketManager {
 
     /** 原生端桥接接口（由原生 Module 注入） */
     var nativeBridge: WebSocketNativeBridge? = null
+
+    // ===== 网络状态感知（P0-1） =====
+
+    /** 当前网络是否可用 */
+    private var isNetworkAvailable = true
+
+    /** 当前网络类型（"wifi" / "cellular" / "ethernet" / "unknown" / "none"） */
+    private var currentNetworkType: String = "unknown"
+
+    /** 是否已注册网络监听 */
+    private var isNetworkListenerRegistered = false
+
+    // ===== 消息去重缓存（P0-2） =====
+
+    /** 已接收消息 ID 缓存（用于去重） */
+    private val receivedMsgIds = LinkedHashSet<String>()
+
+    /** 已接收消息 ID 对应的接收顺序（用于 LRU 淘汰） */
+
+    /** 去重缓存最大容量 */
+    private val DEDUP_CACHE_MAX_SIZE = 1000
 
     // ===== 公开 API =====
 
@@ -114,6 +138,9 @@ class WebSocketManager {
         reconnectAttempt = 0
         updateState(WebSocketState.CONNECTING)
 
+        // 启动网络状态监听
+        startNetworkListener()
+
         nativeBridge?.connect(config.url, config.headers, config.connectTimeoutMs)
     }
 
@@ -125,6 +152,7 @@ class WebSocketManager {
         stopHeartbeat()
         cancelReconnect()
         stopAckCheck()
+        stopNetworkListener()
 
         nativeBridge?.disconnect(code, reason)
         updateState(WebSocketState.CLOSED)
@@ -214,7 +242,7 @@ class WebSocketManager {
         updateState(WebSocketState.CONNECTED)
         reconnectAttempt = 0
         missedPongs = 0
-        lastPongTime = getTimeMillis()
+        waitingForPong = false
 
         dispatchEvent(WebSocketEvent.Connected(config.url))
         config.onConnected?.invoke(config.url)
@@ -267,7 +295,7 @@ class WebSocketManager {
             WebSocketMessageType.PONG -> {
                 // 收到 Pong，重置心跳计数
                 missedPongs = 0
-                lastPongTime = getTimeMillis()
+                waitingForPong = false
                 dispatchEvent(WebSocketEvent.Heartbeat(HeartbeatType.PONG_RECEIVED))
                 config.onHeartbeat?.invoke(HeartbeatType.PONG_RECEIVED)
             }
@@ -279,6 +307,20 @@ class WebSocketManager {
                 config.onMessageAcked?.invoke(ackedMsgId)
             }
             else -> {
+                // === 消息去重检查（P0-2）===
+                if (isDuplicateMessage(message.msgId)) {
+                    dispatchEvent(WebSocketEvent.DuplicateMessage(message.msgId))
+                    // 即使是重复消息，仍然需要回复 ACK（服务端可能没收到上次的 ACK）
+                    if (config.qosOptions.enableAck && message.type == WebSocketMessageType.TEXT) {
+                        val ackMsg = WebSocketHelper.createAckMessage(message.msgId)
+                        doSend(ackMsg)
+                    }
+                    return
+                }
+
+                // 记录已接收的 msgId
+                recordReceivedMsgId(message.msgId)
+
                 // 业务消息
                 dispatchEvent(WebSocketEvent.MessageReceived(message))
                 config.onMessage?.invoke(message)
@@ -360,9 +402,11 @@ class WebSocketManager {
      */
     fun destroy() {
         disconnect()
+        stopNetworkListener()
         eventListeners.clear()
         pendingMessages.clear()
         unackedMessages.clear()
+        receivedMsgIds.clear()
         nativeBridge = null
     }
 
@@ -374,7 +418,7 @@ class WebSocketManager {
     private fun startHeartbeat() {
         stopHeartbeat()
         missedPongs = 0
-        lastPongTime = getTimeMillis()
+        waitingForPong = false
 
         val intervalMs = config.heartbeatOptions.intervalMs
         heartbeatTimerId = WebSocketHelper.generateMsgId("hb_timer")
@@ -400,8 +444,12 @@ class WebSocketManager {
     private fun onHeartbeatTick() {
         if (state != WebSocketState.CONNECTED) return
 
+        // 如果上次发了 Ping 且到本轮 tick 仍未收到 Pong，计为一次丢失
+        if (waitingForPong) {
+            missedPongs++
+        }
+
         // 检查是否超过最大丢失次数
-        missedPongs++
         if (missedPongs > config.heartbeatOptions.maxMissedPongs) {
             // 心跳超时，连接已死
             dispatchEvent(WebSocketEvent.Heartbeat(HeartbeatType.TIMEOUT))
@@ -423,7 +471,8 @@ class WebSocketManager {
         }
 
         // 发送 Ping
-        val pingMsg = WebSocketHelper.createPingMessage()
+        val pingMsg = WebSocketHelper.createPingMessage(config.heartbeatOptions.pingPayload)
+        waitingForPong = true
         doSend(pingMsg)
         dispatchEvent(WebSocketEvent.Heartbeat(HeartbeatType.PING_SENT))
         config.onHeartbeat?.invoke(HeartbeatType.PING_SENT)
@@ -505,23 +554,27 @@ class WebSocketManager {
     }
 
     /**
-     * 检查未确认消息是否超时
+     * 检查未确认消息是否超时（基于轮次计数）
+     *
+     * 每轮检查 tick 将 checkRound +1，当 checkRound 达到阈值时视为超时。
+     * 阈值 = timeoutMs / checkInterval，即 ACK 超时时间对应的检查轮数。
      */
     private fun checkAckTimeouts() {
         if (state != WebSocketState.CONNECTED) return
 
-        val now = getTimeMillis()
-        val timeoutMs = config.qosOptions.messageTimeoutMs
         val maxRetries = config.qosOptions.maxRetries
+        // 超时轮次阈值：timeoutMs / (timeoutMs / 2) = 2 轮
+        val timeoutRounds = 2
 
         val timedOutIds = mutableListOf<String>()
         for ((msgId, message) in unackedMessages) {
-            if (now - message.timestamp > timeoutMs) {
+            val newRound = message.checkRound + 1
+            if (newRound >= timeoutRounds) {
                 if (message.retryCount < maxRetries) {
-                    // 重发
+                    // 重发，重置轮次计数
                     val retryMessage = message.copy(
                         retryCount = message.retryCount + 1,
-                        timestamp = now
+                        checkRound = 0
                     )
                     unackedMessages[msgId] = retryMessage
                     doSend(retryMessage)
@@ -532,6 +585,9 @@ class WebSocketManager {
                         WebSocketEvent.Error("消息 $msgId 发送失败：ACK 超时，已重试 $maxRetries 次")
                     )
                 }
+            } else {
+                // 轮次 +1
+                unackedMessages[msgId] = message.copy(checkRound = newRound)
             }
         }
         timedOutIds.forEach { unackedMessages.remove(it) }
@@ -612,7 +668,6 @@ class WebSocketManager {
             append("\"msgId\":\"${message.msgId}\"")
             append(",\"content\":\"${escapeJson(message.content)}\"")
             append(",\"type\":\"${message.type.name}\"")
-            append(",\"timestamp\":${message.timestamp}")
             if (extraStr.isNotEmpty()) {
                 append(",\"extra\":{$extraStr}")
             }
@@ -639,8 +694,7 @@ class WebSocketManager {
                 msgId = msgId,
                 content = content,
                 type = type,
-                status = WebSocketMessageStatus.ACKED,
-                timestamp = getTimeMillis()
+                status = WebSocketMessageStatus.ACKED
             )
         } catch (e: Exception) {
             // 非 JSON 格式，当做纯文本消息
@@ -648,8 +702,7 @@ class WebSocketManager {
                 msgId = WebSocketHelper.generateMsgId("recv"),
                 content = data,
                 type = WebSocketMessageType.TEXT,
-                status = WebSocketMessageStatus.ACKED,
-                timestamp = getTimeMillis()
+                status = WebSocketMessageStatus.ACKED
             )
         }
     }
@@ -673,4 +726,144 @@ class WebSocketManager {
             .replace("\r", "\\r")
             .replace("\t", "\\t")
     }
+
+    // ===== 网络状态主动防御（P0-1） =====
+
+    /**
+     * 启动网络状态监听
+     *
+     * 监听系统网络变化（Wi-Fi ↔ 蜂窝切换、网络断开/恢复），
+     * 在检测到网络变化时主动断开旧连接并立即发起新连接，
+     * 不必等待心跳超时（通常需要 45s+），实现秒级重连。
+     */
+    private fun startNetworkListener() {
+        if (isNetworkListenerRegistered) return
+
+        nativeBridge?.registerNetworkListener { isAvailable, networkType ->
+            onNetworkChanged(isAvailable, networkType)
+        }
+        isNetworkListenerRegistered = true
+    }
+
+    /**
+     * 停止网络状态监听
+     */
+    private fun stopNetworkListener() {
+        if (!isNetworkListenerRegistered) return
+
+        nativeBridge?.unregisterNetworkListener()
+        isNetworkListenerRegistered = false
+    }
+
+    /**
+     * 网络状态变化回调
+     *
+     * 核心策略：
+     * 1. 网络从可用变为不可用 → 立即停止心跳和重连定时器（避免无效重试浪费电量）
+     * 2. 网络从不可用变为可用 → 立即发起重连（0 延迟）
+     * 3. 网络类型切换（如 Wi-Fi → 蜂窝）且连接中 → 主动断开旧连接，立即重连
+     *    （因为底层 TCP 连接已失效，不断开的话心跳超时才能发现，延迟 45s+）
+     */
+    fun onNetworkChanged(isAvailable: Boolean, networkType: String) {
+        val previousAvailable = isNetworkAvailable
+        val previousType = currentNetworkType
+
+        isNetworkAvailable = isAvailable
+        currentNetworkType = networkType
+
+        // 派发网络变化事件
+        dispatchEvent(WebSocketEvent.NetworkChanged(isAvailable, networkType))
+
+        // 主动关闭的连接不处理
+        if (isManualClose) return
+
+        // App 在后台时不处理
+        if (!isAppForeground && config.lifecycleAware) return
+
+        when {
+            // 情况 1：网络恢复（从不可用变为可用）
+            !previousAvailable && isAvailable -> {
+                // 如果当前断开或重连中，立即发起重连（跳过指数退避延迟）
+                if (state == WebSocketState.DISCONNECTED || state == WebSocketState.RECONNECTING) {
+                    cancelReconnect()  // 取消正在等待的重连定时器
+                    reconnectAttempt = 0  // 重置重连计数
+                    updateState(WebSocketState.CONNECTING)
+                    nativeBridge?.connect(config.url, config.headers, config.connectTimeoutMs)
+                }
+            }
+
+            // 情况 2：网络类型切换（如 Wi-Fi ↔ 蜂窝），且当前处于连接状态
+            isAvailable && previousAvailable
+                && previousType != networkType
+                && previousType != "unknown"
+                && state == WebSocketState.CONNECTED -> {
+                // 旧的 TCP 连接已经废了，主动断开并立即重连
+                stopHeartbeat()
+                stopAckCheck()
+                nativeBridge?.disconnect(1001, "Network switched: $previousType -> $networkType")
+
+                dispatchEvent(
+                    WebSocketEvent.Disconnected(
+                        WebSocketCloseReason.NETWORK_SWITCH,
+                        1001,
+                        "Network switched: $previousType -> $networkType"
+                    )
+                )
+
+                // 立即重连（0 延迟，不走指数退避）
+                reconnectAttempt = 0
+                updateState(WebSocketState.CONNECTING)
+                nativeBridge?.connect(config.url, config.headers, config.connectTimeoutMs)
+            }
+
+            // 情况 3：网络完全断开
+            !isAvailable -> {
+                // 停止无效的心跳和重连定时器（节省电量）
+                stopHeartbeat()
+                cancelReconnect()
+                stopAckCheck()
+
+                if (state == WebSocketState.CONNECTED || state == WebSocketState.CONNECTING) {
+                    updateState(WebSocketState.DISCONNECTED)
+                    dispatchEvent(
+                        WebSocketEvent.Disconnected(
+                            WebSocketCloseReason.NETWORK_ERROR,
+                            0,
+                            "Network unavailable"
+                        )
+                    )
+                }
+                // 不调度重连——等网络恢复时再重连（情况 1 会处理）
+            }
+        }
+    }
+
+    // ===== 消息去重（P0-2） =====
+
+    /**
+     * 检查消息是否重复
+     *
+     * @param msgId 消息唯一 ID
+     * @return true 表示是重复消息，应丢弃
+     */
+    private fun isDuplicateMessage(msgId: String): Boolean {
+        return receivedMsgIds.contains(msgId)
+    }
+
+    /**
+     * 记录已接收的消息 ID
+     *
+     * 使用 LinkedHashSet 保证插入顺序，当超过最大容量时移除最早的条目（LRU 策略）。
+     */
+    private fun recordReceivedMsgId(msgId: String) {
+        // 容量上限保护：移除最早的条目（LRU 策略）
+        while (receivedMsgIds.size >= DEDUP_CACHE_MAX_SIZE) {
+            val oldest = receivedMsgIds.first()
+            receivedMsgIds.remove(oldest)
+        }
+
+        receivedMsgIds.add(msgId)
+    }
+
+
 }

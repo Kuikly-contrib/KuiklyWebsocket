@@ -1,6 +1,5 @@
 package com.tencent.kuiklybase.websocket
 
-import kotlin.system.getTimeMillis
 
 /**
  * WebSocket 连接状态
@@ -65,7 +64,9 @@ enum class WebSocketCloseReason {
     /** App 退到后台 */
     APP_BACKGROUND,
     /** 手动关闭 */
-    MANUAL
+    MANUAL,
+    /** 网络切换（Wi-Fi ↔ 蜂窝）导致的主动断开重连 */
+    NETWORK_SWITCH
 }
 
 /**
@@ -80,10 +81,10 @@ data class WebSocketMessage(
     val type: WebSocketMessageType = WebSocketMessageType.TEXT,
     /** 消息状态 */
     val status: WebSocketMessageStatus = WebSocketMessageStatus.PENDING,
-    /** 时间戳 */
-    val timestamp: Long = getTimeMillis(),
     /** 重试次数 */
     val retryCount: Int = 0,
+    /** ACK 超时检查轮次计数（内部使用，每轮 ackCheck 递增） */
+    val checkRound: Int = 0,
     /** 扩展数据 */
     val extra: Map<String, String> = emptyMap()
 )
@@ -105,9 +106,13 @@ sealed class WebSocketEvent {
     /** 连接状态变化 */
     data class StateChanged(val oldState: WebSocketState, val newState: WebSocketState) : WebSocketEvent()
     /** 心跳事件 */
-    data class Heartbeat(val type: HeartbeatType, val timestamp: Long = getTimeMillis()) : WebSocketEvent()
+    data class Heartbeat(val type: HeartbeatType) : WebSocketEvent()
     /** 重连事件 */
     data class Reconnecting(val attempt: Int, val delayMs: Long) : WebSocketEvent()
+    /** 网络状态变化事件 */
+    data class NetworkChanged(val isAvailable: Boolean, val networkType: String) : WebSocketEvent()
+    /** 消息去重拦截事件（收到重复消息时派发） */
+    data class DuplicateMessage(val msgId: String) : WebSocketEvent()
 }
 
 /**
@@ -129,7 +134,7 @@ object WebSocketHelper {
      * 生成唯一消息 ID
      */
     fun generateMsgId(prefix: String = "ws"): String {
-        return "${prefix}_${++counter}_${getTimeMillis()}"
+        return "${prefix}_${++counter}"
     }
 
     /**
@@ -157,11 +162,13 @@ object WebSocketHelper {
 
     /**
      * 创建心跳 Ping 消息
+     *
+     * @param payload 自定义 Ping 内容（默认空字符串）
      */
-    fun createPingMessage(): WebSocketMessage {
+    fun createPingMessage(payload: String = ""): WebSocketMessage {
         return WebSocketMessage(
             msgId = generateMsgId("ping"),
-            content = "",
+            content = payload,
             type = WebSocketMessageType.PING
         )
     }
