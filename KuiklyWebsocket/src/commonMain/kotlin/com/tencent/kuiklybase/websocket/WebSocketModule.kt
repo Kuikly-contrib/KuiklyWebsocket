@@ -81,6 +81,12 @@ class WebSocketModule : Module() {
                 module.toNative(false, METHOD_SEND, params.toString(), null, false)
             }
 
+            override fun sendBinary(base64Data: String) {
+                val params = JSONObject()
+                params.put("data", base64Data)
+                module.toNative(false, METHOD_SEND_BINARY, params.toString(), null, false)
+            }
+
             override fun startTimer(timerId: String, intervalMs: Long, repeating: Boolean, callback: () -> Unit) {
                 timerCallbacks[timerId] = callback
                 val params = JSONObject()
@@ -132,6 +138,7 @@ class WebSocketModule : Module() {
                 )
             }
             CALLBACK_MESSAGE -> manager.onNativeMessage(data)
+            CALLBACK_BINARY_MESSAGE -> manager.onNativeBinaryMessage(data)
             CALLBACK_ERROR -> manager.onNativeError(data)
             CALLBACK_TIMER -> {
                 val dataJson = try { JSONObject(data) } catch (e: Exception) { JSONObject() }
@@ -154,6 +161,7 @@ class WebSocketModule : Module() {
         private const val CALLBACK_CONNECTED = "connected"
         private const val CALLBACK_DISCONNECTED = "disconnected"
         private const val CALLBACK_MESSAGE = "message"
+        private const val CALLBACK_BINARY_MESSAGE = "binaryMessage"
         private const val CALLBACK_ERROR = "error"
         private const val CALLBACK_TIMER = "timer"
         private const val CALLBACK_NETWORK = "network"
@@ -162,6 +170,7 @@ class WebSocketModule : Module() {
         private const val METHOD_CONNECT = "connect"
         private const val METHOD_DISCONNECT = "disconnect"
         private const val METHOD_SEND = "send"
+        private const val METHOD_SEND_BINARY = "sendBinary"
         private const val METHOD_START_TIMER = "startTimer"
         private const val METHOD_STOP_TIMER = "stopTimer"
         private const val METHOD_REGISTER_NETWORK = "registerNetwork"

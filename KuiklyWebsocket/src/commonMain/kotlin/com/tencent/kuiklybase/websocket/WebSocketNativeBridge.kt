@@ -33,11 +33,21 @@ interface WebSocketNativeBridge {
     fun disconnect(code: Int, reason: String)
 
     /**
-     * 发送数据
+     * 发送文本数据
      *
-     * @param data 要发送的字符串数据（JSON 格式）
+     * @param data 要发送的字符串数据
      */
     fun send(data: String)
+
+    /**
+     * 发送二进制数据
+     *
+     * 原生端应以 WebSocket Binary Frame 发送。
+     * KMP 层通过 Base64 编码传递给原生端，原生端解码后以 Binary Frame 发送。
+     *
+     * @param data 要发送的二进制数据（Base64 编码字符串）
+     */
+    fun sendBinary(base64Data: String)
 
     /**
      * 启动定时器

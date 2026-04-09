@@ -24,8 +24,19 @@
 - 网络恢复时 0 延迟重连
 
 ### 5. 强制 WSS (TLS/SSL 加密)
-- 配置校验强制要求 `wss://` 协议
+- 配置校验默认强制要求 `wss://` 协议
 - 满足 iOS ATS 和 Android Network Security Config 安全要求
+- 提供 `allowCleartextInDebug` 开关，允许开发调试时使用 `ws://` 连接本地服务器
+
+### 6. 二进制数据支持 (Binary Frame)
+- 支持发送和接收 WebSocket Binary Frame
+- `sendBinary(data: ByteArray)` 发送二进制数据
+- `onBinaryMessage` 回调接收二进制数据
+- 适用于 Protobuf、FlatBuffers 等高效二进制协议
+
+### 7. 主线程回调保证 (Thread Safety)
+- 所有事件回调（onConnected / onMessage / onBinaryMessage / onError 等）均保证在**主线程（UI 线程）**触发
+- 业务方可在回调中直接更新 UI，无需手动切换线程
 
 ## 接入指南
 
@@ -53,7 +64,10 @@ wsManager.configure("wss://your-server.com/ws") {
     }
     lifecycleAware = true
 
-    onMessage = { data -> println("收到: $data") }
+    // 文本消息回调（主线程，可直接更新 UI）
+    onMessage = { data -> println("收到文本: $data") }
+    // 二进制消息回调（主线程，适用于 Protobuf 等）
+    onBinaryMessage = { bytes -> println("收到二进制: ${bytes.size} 字节") }
     onConnected = { url -> println("已连接: $url") }
     onDisconnected = { reason, _, _ -> println("已断开: $reason") }
 }
@@ -61,16 +75,29 @@ wsManager.configure("wss://your-server.com/ws") {
 // 2. 连接
 wsManager.connect()
 
-// 3. 发送消息（原始字符串，格式由业务方决定）
+// 3. 发送文本消息（原始字符串，格式由业务方决定）
 wsManager.send("Hello WebSocket!")
 wsManager.send("""{"type":"chat","content":"Hi"}""")
 
-// 4. App 生命周期
+// 4. 发送二进制消息（ByteArray）
+wsManager.sendBinary(byteArrayOf(0x01, 0x02, 0x03))
+
+// 5. App 生命周期
 wsManager.onAppBackground()  // 退到后台
 wsManager.onAppForeground()  // 回到前台
 
-// 5. 断开连接
+// 6. 断开连接
 wsManager.disconnect()
+```
+
+#### Debug 模式（允许 ws:// 明文连接）
+
+```kotlin
+// 本地调试时可以连接未加密的 WebSocket 服务器
+wsManager.configure("ws://192.168.1.100:8080/ws") {
+    allowCleartextInDebug = true  // 仅 Debug 包使用，Release 包请确保为 false
+    onMessage = { data -> println("收到: $data") }
+}
 ```
 
 ### 在 Kuikly Pager 中使用
@@ -103,7 +130,8 @@ class MyPage : BasePager() {
 | `configure(url, block)` | 配置 WebSocket 参数 |
 | `connect()` | 建立连接 |
 | `disconnect(code, reason)` | 断开连接（不触发重连） |
-| `send(data)` | 发送字符串数据 |
+| `send(data)` | 发送文本数据（String） |
+| `sendBinary(data)` | 发送二进制数据（ByteArray） |
 | `onAppBackground()` | 通知 App 进入后台 |
 | `onAppForeground()` | 通知 App 回到前台 |
 | `addEventListener(listener)` | 添加事件监听器 |
@@ -141,12 +169,14 @@ wsManager.configure("wss://example.com/ws") {
     // === 基础属性 ===
     connectTimeoutMs = 10_000L
     lifecycleAware = true
+    allowCleartextInDebug = false  // Debug 模式允许 ws://
     headers = mapOf("Authorization" to "Bearer token")
 
-    // === 事件回调 ===
+    // === 事件回调（全部在主线程触发，可直接更新 UI）===
     onConnected = { url -> }
     onDisconnected = { reason, code, msg -> }
-    onMessage = { data -> }        // 原始字符串，格式由业务方自行解析
+    onMessage = { data -> }        // 文本消息，原始字符串
+    onBinaryMessage = { bytes -> }  // 二进制消息，ByteArray
     onError = { error -> }
     onStateChanged = { oldState, newState -> }
     onReconnecting = { attempt, delayMs -> }
@@ -160,7 +190,8 @@ wsManager.configure("wss://example.com/ws") {
 |------|------|
 | `Connected(url)` | 连接成功 |
 | `Disconnected(reason, code, message)` | 连接断开 |
-| `MessageReceived(data)` | 收到消息（原始字符串） |
+| `MessageReceived(data)` | 收到文本消息（String） |
+| `BinaryMessageReceived(data)` | 收到二进制消息（ByteArray） |
 | `Error(error)` | 发生错误 |
 | `StateChanged(oldState, newState)` | 状态变化 |
 | `Heartbeat(type)` | 心跳事件 |
@@ -276,16 +307,19 @@ KuiklyWebsocket/
 
 组件只负责**连接管理层**（心跳保活、断线重连、生命周期、网络感知），不限定消息格式和业务协议。这意味着：
 
-- `send(data)` 直接发送原始字符串，业务方自行决定 JSON/Protobuf/自定义格式
-- `onMessage` 回调返回原始字符串，业务方自行解析
+- `send(data)` 发送文本帧，`sendBinary(data)` 发送二进制帧
+- `onMessage` 回调返回原始字符串，`onBinaryMessage` 回调返回原始 ByteArray
+- 所有回调均保证在主线程（UI 线程）触发，业务方可安全更新 UI
 - ACK、去重、消息队列等上层协议由业务方根据需要自行实现
 
-这样做的好处是组件不与任何服务端协议耦合，可以适配各种 WebSocket 使用场景。
+这样做的好处是组件不与任何服务端协议耦合，可以适配各种 WebSocket 使用场景（JSON、Protobuf、FlatBuffers 等）。
 
 ## 注意事项
 
-1. **必须使用 `wss://`**：组件强制要求加密连接，配置校验会拦截 `ws://` 地址
+1. **默认强制 `wss://`**：组件默认要求加密连接。如需本地调试，可设置 `allowCleartextInDebug = true` 允许 `ws://`，**Release 包务必关闭此开关**
 2. **心跳间隔建议 15~30 秒**：太短浪费流量，太长可能被 NAT 超时
 3. **指数退避不要修改为固定间隔**：固定间隔重连在大规模断线时会导致服务端雪崩
 4. **后台断开是设计如此**：移动端后台长连接浪费电量，应依赖系统推送通知
 5. **销毁时必须调用 `destroy()`**：避免定时器泄漏和内存泄漏
+6. **回调线程安全**：所有事件回调均在主线程触发（Android: MainLooper / iOS: main queue / 鸿蒙: UI 线程），可直接在回调中更新 UI
+7. **二进制数据传输**：KMP 与原生端之间通过 Base64 编码传递二进制数据，原生端负责编解码为实际的 WebSocket Binary Frame

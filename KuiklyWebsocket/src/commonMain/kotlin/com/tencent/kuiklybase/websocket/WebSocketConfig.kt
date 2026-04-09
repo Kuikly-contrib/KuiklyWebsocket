@@ -38,27 +38,44 @@ class WebSocketConfig {
     /** 是否启用 App 生命周期感知 */
     var lifecycleAware: Boolean = true
 
-    // ===== 事件回调 =====
+    /**
+     * 是否允许 Debug 模式下使用明文 ws:// 连接
+     *
+     * 默认 false（强制 wss://）。设为 true 时，validate() 不再强制 wss:// 协议，
+     * 方便本地调试连接局域网测试服务器（如 ws://192.168.x.x:8080）。
+     *
+     * **注意：请确保 Release 包中此值为 false，否则存在安全风险。**
+     */
+    var allowCleartextInDebug: Boolean = false
 
-    /** 连接成功回调 */
+    // ===== 事件回调 =====
+    // 以下所有回调均保证在主线程（UI 线程）触发，业务方可直接在回调中更新 UI。
+    // Android: 通过 Handler(Looper.getMainLooper()) 切换到主线程
+    // iOS: 通过 dispatch_async(dispatch_get_main_queue()) 切换到主线程
+    // 鸿蒙: 事件回调在 JS/UI 线程执行
+
+    /** 连接成功回调（主线程） */
     var onConnected: ((String) -> Unit)? = null
 
-    /** 连接断开回调 */
+    /** 连接断开回调（主线程） */
     var onDisconnected: ((WebSocketCloseReason, Int, String) -> Unit)? = null
 
-    /** 收到消息回调（原始字符串，格式由业务方自行解析） */
+    /** 收到文本消息回调（主线程，原始字符串，格式由业务方自行解析） */
     var onMessage: ((String) -> Unit)? = null
 
-    /** 错误回调 */
+    /** 收到二进制消息回调（主线程，原始字节数组，适用于 Protobuf/FlatBuffers 等二进制协议） */
+    var onBinaryMessage: ((ByteArray) -> Unit)? = null
+
+    /** 错误回调（主线程） */
     var onError: ((String) -> Unit)? = null
 
-    /** 状态变化回调 */
+    /** 状态变化回调（主线程） */
     var onStateChanged: ((WebSocketState, WebSocketState) -> Unit)? = null
 
-    /** 重连事件回调 */
+    /** 重连事件回调（主线程） */
     var onReconnecting: ((Int, Long) -> Unit)? = null
 
-    /** 心跳事件回调 */
+    /** 心跳事件回调（主线程） */
     var onHeartbeat: ((HeartbeatType) -> Unit)? = null
 
     // ===== DSL 分组属性 =====
@@ -101,8 +118,11 @@ class WebSocketConfig {
         if (url.isBlank()) {
             errors.add("WebSocket URL 不能为空")
         }
-        if (!url.startsWith("wss://")) {
-            errors.add("必须使用 wss:// 协议以确保安全（iOS ATS 和 Android Network Security Config 要求）")
+        if (!url.startsWith("wss://") && !url.startsWith("ws://")) {
+            errors.add("WebSocket URL 必须以 wss:// 或 ws:// 开头")
+        }
+        if (url.startsWith("ws://") && !allowCleartextInDebug) {
+            errors.add("必须使用 wss:// 协议以确保安全（iOS ATS 和 Android Network Security Config 要求）。如需本地调试，请设置 allowCleartextInDebug = true")
         }
         if (heartbeatOptions.enabled && heartbeatOptions.intervalMs < 1000L) {
             errors.add("心跳间隔不能小于 1 秒")

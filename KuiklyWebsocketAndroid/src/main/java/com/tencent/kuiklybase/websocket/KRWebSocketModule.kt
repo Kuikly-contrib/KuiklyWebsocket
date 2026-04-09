@@ -13,6 +13,8 @@ import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 
 /**
  * Android 端 WebSocket 原生 Module
@@ -65,6 +67,9 @@ class KRWebSocketModule : KuiklyRenderBaseModule() {
             }
             "send" -> {
                 send(json.optString("data", ""))
+            }
+            "sendBinary" -> {
+                sendBinary(json.optString("data", ""))
             }
             "startTimer" -> {
                 val timerId = json.optString("timerId", "")
@@ -127,6 +132,12 @@ class KRWebSocketModule : KuiklyRenderBaseModule() {
                 mainHandler.post { notifyEvent(wsEventCallback, "message", text) }
             }
 
+            override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
+                @OptIn(ExperimentalEncodingApi::class)
+                val base64 = Base64.encode(bytes.toByteArray())
+                mainHandler.post { notifyEvent(wsEventCallback, "binaryMessage", base64) }
+            }
+
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 webSocket.close(code, reason)
             }
@@ -158,6 +169,12 @@ class KRWebSocketModule : KuiklyRenderBaseModule() {
 
     private fun send(data: String): Boolean {
         return webSocket?.send(data) ?: false
+    }
+
+    @OptIn(ExperimentalEncodingApi::class)
+    private fun sendBinary(base64Data: String) {
+        val bytes = Base64.decode(base64Data)
+        webSocket?.send(okio.ByteString.of(*bytes))
     }
 
     // ===== 定时器 =====

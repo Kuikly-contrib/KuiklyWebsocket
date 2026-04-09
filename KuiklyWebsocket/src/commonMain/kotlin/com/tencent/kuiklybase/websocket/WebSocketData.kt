@@ -45,8 +45,17 @@ sealed class WebSocketEvent {
     data class Connected(val url: String) : WebSocketEvent()
     /** 连接断开 */
     data class Disconnected(val reason: WebSocketCloseReason, val code: Int = 0, val message: String = "") : WebSocketEvent()
-    /** 收到消息（原始字符串，格式由业务方自行解析） */
+    /** 收到文本消息（原始字符串，格式由业务方自行解析） */
     data class MessageReceived(val data: String) : WebSocketEvent()
+    /** 收到二进制消息（原始字节数组，适用于 Protobuf/FlatBuffers 等二进制协议） */
+    data class BinaryMessageReceived(val data: ByteArray) : WebSocketEvent() {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is BinaryMessageReceived) return false
+            return data.contentEquals(other.data)
+        }
+        override fun hashCode(): Int = data.contentHashCode()
+    }
     /** 发生错误 */
     data class Error(val error: String, val throwable: Throwable? = null) : WebSocketEvent()
     /** 连接状态变化 */

@@ -85,7 +85,11 @@ internal class WebSocketDemoPage : BasePager() {
             }
 
             onMessage = { data ->
-                appendLog("[收到] $data")
+                appendLog("[收到文本] $data")
+            }
+
+            onBinaryMessage = { bytes ->
+                appendLog("[收到二进制] ${bytes.size} 字节: ${bytes.joinToString(",") { (it.toInt() and 0xFF).toString(16).uppercase().padStart(2, '0') }}")
             }
 
             onError = { error ->
@@ -215,8 +219,25 @@ internal class WebSocketDemoPage : BasePager() {
                             ActionButton("发送", 0xFF4F8FFF) {
                                 if (ctx.inputText.isNotEmpty()) {
                                     ctx.wsManager.send(ctx.inputText)
-                                    ctx.appendLog("[发送] ${ctx.inputText}")
+                                    ctx.appendLog("[发送文本] ${ctx.inputText}")
                                 }
+                            }
+                        }
+                        View {
+                            attr {
+                                flexDirectionRow()
+                                flexWrapWrap()
+                                marginTop(8f)
+                            }
+                            ActionButton("发送二进制", 0xFF9C27B0) {
+                                val testBytes = ctx.inputText.ifEmpty { "Hello Binary" }.encodeToByteArray()
+                                ctx.wsManager.sendBinary(testBytes)
+                                ctx.appendLog("[发送二进制] ${testBytes.size} 字节")
+                            }
+                            ActionButton("发送 Hex 测试", 0xFF607D8B) {
+                                val hexBytes = byteArrayOf(0x00, 0x01, 0x02, 0xFF.toByte(), 0xFE.toByte(), 0x7F)
+                                ctx.wsManager.sendBinary(hexBytes)
+                                ctx.appendLog("[发送二进制] 固定 Hex: ${hexBytes.size} 字节")
                             }
                         }
                     }

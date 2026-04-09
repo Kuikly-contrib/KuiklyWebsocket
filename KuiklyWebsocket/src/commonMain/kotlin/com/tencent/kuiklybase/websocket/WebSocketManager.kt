@@ -134,13 +134,27 @@ class WebSocketManager {
     }
 
     /**
-     * 发送数据（原始字符串，格式由业务方决定）
+     * 发送文本数据（原始字符串，格式由业务方决定）
      *
      * @param data 要发送的字符串数据
      */
     fun send(data: String) {
         if (state == WebSocketState.CONNECTED) {
             nativeBridge?.send(data)
+        }
+    }
+
+    /**
+     * 发送二进制数据（适用于 Protobuf/FlatBuffers 等二进制协议）
+     *
+     * 内部通过 Base64 编码传递给原生端，原生端解码后以 WebSocket Binary Frame 发送。
+     *
+     * @param data 要发送的二进制数据
+     */
+    fun sendBinary(data: ByteArray) {
+        if (state == WebSocketState.CONNECTED) {
+            val base64 = encodeBase64(data)
+            nativeBridge?.sendBinary(base64)
         }
     }
 
@@ -233,6 +247,18 @@ class WebSocketManager {
                 scheduleReconnect()
             }
         }
+    }
+
+    /**
+     * 原生端通知：收到二进制消息
+     *
+     * 原生端将收到的 Binary Frame 以 Base64 编码传递过来，
+     * 此处解码后透传给业务方。
+     */
+    fun onNativeBinaryMessage(base64Data: String) {
+        val bytes = decodeBase64(base64Data)
+        dispatchEvent(WebSocketEvent.BinaryMessageReceived(bytes))
+        config.onBinaryMessage?.invoke(bytes)
     }
 
     // ===== App 生命周期感知 =====
@@ -504,5 +530,50 @@ class WebSocketManager {
                 }
             }
         }
+    }
+
+    // ===== Base64 编解码（跨平台兼容） =====
+
+    private val BASE64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+    private fun encodeBase64(data: ByteArray): String {
+        val sb = StringBuilder()
+        var i = 0
+        while (i < data.size) {
+            val b0 = data[i].toInt() and 0xFF
+            val b1 = if (i + 1 < data.size) data[i + 1].toInt() and 0xFF else 0
+            val b2 = if (i + 2 < data.size) data[i + 2].toInt() and 0xFF else 0
+            sb.append(BASE64_CHARS[(b0 shr 2) and 0x3F])
+            sb.append(BASE64_CHARS[((b0 shl 4) or (b1 shr 4)) and 0x3F])
+            if (i + 1 < data.size) {
+                sb.append(BASE64_CHARS[((b1 shl 2) or (b2 shr 6)) and 0x3F])
+            } else {
+                sb.append('=')
+            }
+            if (i + 2 < data.size) {
+                sb.append(BASE64_CHARS[b2 and 0x3F])
+            } else {
+                sb.append('=')
+            }
+            i += 3
+        }
+        return sb.toString()
+    }
+
+    private fun decodeBase64(str: String): ByteArray {
+        val clean = str.replace("\n", "").replace("\r", "")
+        val bytes = mutableListOf<Byte>()
+        var i = 0
+        while (i < clean.length) {
+            val c0 = BASE64_CHARS.indexOf(clean[i])
+            val c1 = if (i + 1 < clean.length) BASE64_CHARS.indexOf(clean[i + 1]) else 0
+            val c2 = if (i + 2 < clean.length && clean[i + 2] != '=') BASE64_CHARS.indexOf(clean[i + 2]) else -1
+            val c3 = if (i + 3 < clean.length && clean[i + 3] != '=') BASE64_CHARS.indexOf(clean[i + 3]) else -1
+            bytes.add(((c0 shl 2) or (c1 shr 4)).toByte())
+            if (c2 >= 0) bytes.add((((c1 and 0xF) shl 4) or (c2 shr 2)).toByte())
+            if (c3 >= 0) bytes.add((((c2 and 0x3) shl 6) or c3).toByte())
+            i += 4
+        }
+        return bytes.toByteArray()
     }
 }

@@ -83,6 +83,25 @@
     }];
 }
 
+- (void)sendBinary:(NSString *)base64Data {
+    if (!self.webSocketTask) return;
+
+    NSData *binaryData = [[NSData alloc] initWithBase64EncodedString:base64Data options:0];
+    if (!binaryData) {
+        [self notifyCallback:@"error" data:@"Invalid Base64 data"];
+        return;
+    }
+
+    NSURLSessionWebSocketMessage *message = [[NSURLSessionWebSocketMessage alloc] initWithData:binaryData];
+    [self.webSocketTask sendMessage:message completionHandler:^(NSError * _Nullable error) {
+        if (error) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self notifyCallback:@"error" data:error.localizedDescription ?: @"Send binary failed"];
+            });
+        }
+    }];
+}
+
 #pragma mark - 消息接收循环
 
 - (void)receiveMessage {
@@ -112,19 +131,26 @@
         }
 
         if (message) {
-            NSString *text = nil;
             switch (message.type) {
-                case NSURLSessionWebSocketMessageTypeString:
-                    text = message.string;
+                case NSURLSessionWebSocketMessageTypeString: {
+                    NSString *text = message.string;
+                    if (text) {
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            [strongSelf notifyCallback:@"message" data:text];
+                        });
+                    }
                     break;
-                case NSURLSessionWebSocketMessageTypeData:
-                    text = [[NSString alloc] initWithData:message.data encoding:NSUTF8StringEncoding];
+                }
+                case NSURLSessionWebSocketMessageTypeData: {
+                    NSData *data = message.data;
+                    if (data) {
+                        NSString *base64 = [data base64EncodedStringWithOptions:0];
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            [strongSelf notifyCallback:@"binaryMessage" data:base64];
+                        });
+                    }
                     break;
-            }
-            if (text) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    [strongSelf notifyCallback:@"message" data:text];
-                });
+                }
             }
         }
 

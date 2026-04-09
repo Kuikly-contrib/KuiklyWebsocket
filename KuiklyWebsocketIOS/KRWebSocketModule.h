@@ -47,6 +47,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// @param data 要发送的字符串数据
 - (void)send:(NSString *)data;
 
+/// 发送二进制数据
+/// @param base64Data Base64 编码的二进制数据（原生端解码后以 Binary Frame 发送）
+- (void)sendBinary:(NSString *)base64Data;
+
 /// 启动定时器
 /// @param timerId 定时器唯一标识
 /// @param intervalMs 间隔时间（毫秒）

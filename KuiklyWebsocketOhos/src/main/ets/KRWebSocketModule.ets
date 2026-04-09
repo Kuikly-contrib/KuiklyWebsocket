@@ -1,5 +1,6 @@
 import webSocket from '@ohos.net.webSocket'
 import { connection } from '@kit.NetworkKit'
+import { util } from '@kit.ArkTS'
 import { KRAny, KuiklyRenderBaseModule, KuiklyRenderCallback } from '@kuikly-open/render'
 
 /**
@@ -57,6 +58,11 @@ export class KRWebSocketModule extends KuiklyRenderBaseModule {
       case 'send': {
         const data = (json['data'] as string) || ''
         this.doSend(data)
+        break
+      }
+      case 'sendBinary': {
+        const data = (json['data'] as string) || ''
+        this.doSendBinary(data)
         break
       }
       case 'startTimer': {
@@ -119,8 +125,16 @@ export class KRWebSocketModule extends KuiklyRenderBaseModule {
     })
 
     this.ws.on('message', (err, value) => {
-      if (!err && typeof value === 'string') {
-        this.notifyEvent(this.wsEventCallback, 'message', value)
+      if (!err) {
+        if (typeof value === 'string') {
+          this.notifyEvent(this.wsEventCallback, 'message', value)
+        } else if (value instanceof ArrayBuffer) {
+          // Binary Frame → Base64 编码后回传
+          const helper = new util.Base64Helper()
+          const uint8 = new Uint8Array(value)
+          const base64 = helper.encodeToStringSync(uint8)
+          this.notifyEvent(this.wsEventCallback, 'binaryMessage', base64)
+        }
       }
     })
 
@@ -161,6 +175,18 @@ export class KRWebSocketModule extends KuiklyRenderBaseModule {
     if (this.ws) {
       this.ws.send(data).catch((err: Error) => {
         this.notifyEvent(this.wsEventCallback, 'error', err.message || 'Send failed')
+      })
+    }
+  }
+
+  private doSendBinary(base64Data: string): void {
+    if (this.ws) {
+      // Base64 解码为 ArrayBuffer
+      const helper = new util.Base64Helper()
+      const uint8 = helper.decodeSync(base64Data)
+      const arrayBuffer = uint8.buffer.slice(uint8.byteOffset, uint8.byteOffset + uint8.byteLength) as ArrayBuffer
+      this.ws.send(arrayBuffer).catch((err: Error) => {
+        this.notifyEvent(this.wsEventCallback, 'error', err.message || 'Send binary failed')
       })
     }
   }
