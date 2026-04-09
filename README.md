@@ -1,12 +1,12 @@
 # KuiklyWebsocket
 
-基于 Kotlin Multiplatform 的跨端 WebSocket 通信组件，为 Kuikly 框架提供完整的 WebSocket 能力封装。
+基于 Kotlin Multiplatform 的跨端 WebSocket 连接管理组件，为 Kuikly 框架提供可靠的 WebSocket 连接能力。
 
 ## 核心功能
 
 ### 1. 心跳机制 (Heartbeat / Ping-Pong)
 - 定时发送 Ping，监听 Pong 响应
-- 可配置心跳间隔（默认 15 秒）、超时时间、最大丢失次数
+- 可配置心跳间隔、最大丢失次数
 - 连续丢失 Pong 后自动判定连接已死，触发重连
 
 ### 2. 断线自动重连 (Auto-Reconnection) + 指数退避
@@ -16,13 +16,12 @@
 
 ### 3. App 生命周期感知 (Lifecycle Awareness)
 - **退到后台**：主动断开 WebSocket，停止心跳（节省电量）
-- **回到前台**：立即重连，并触发离线消息拉取回调
+- **回到前台**：立即重连
 
-### 4. 消息可靠性保证 (QoS / ACK 机制)
-- 每条消息携带唯一 `msgId`，存入待发送队列
-- 收到服务端 ACK 后才从队列删除
-- 超时自动重发（可配置最大重试次数）
-- 断线重连后自动重发队列中的消息
+### 4. 网络状态主动防御 (Network Awareness)
+- 监听 Wi-Fi ↔ 蜂窝切换，秒级主动重连（无需等待心跳超时）
+- 网络断开时停止无效定时器省电
+- 网络恢复时 0 延迟重连
 
 ### 5. 强制 WSS (TLS/SSL 加密)
 - 配置校验强制要求 `wss://` 协议
@@ -52,13 +51,9 @@ wsManager.configure("wss://your-server.com/ws") {
         initialDelayMs = 2_000L
         maxDelayMs = 60_000L
     }
-    qos {
-        enableAck = true
-        maxRetries = 3
-    }
     lifecycleAware = true
 
-    onMessage = { msg -> println("收到: ${msg.content}") }
+    onMessage = { data -> println("收到: $data") }
     onConnected = { url -> println("已连接: $url") }
     onDisconnected = { reason, _, _ -> println("已断开: $reason") }
 }
@@ -66,8 +61,9 @@ wsManager.configure("wss://your-server.com/ws") {
 // 2. 连接
 wsManager.connect()
 
-// 3. 发送消息
-val msgId = wsManager.send("Hello WebSocket!")
+// 3. 发送消息（原始字符串，格式由业务方决定）
+wsManager.send("Hello WebSocket!")
+wsManager.send("""{"type":"chat","content":"Hi"}""")
 
 // 4. App 生命周期
 wsManager.onAppBackground()  // 退到后台
@@ -107,15 +103,11 @@ class MyPage : BasePager() {
 | `configure(url, block)` | 配置 WebSocket 参数 |
 | `connect()` | 建立连接 |
 | `disconnect(code, reason)` | 断开连接（不触发重连） |
-| `send(content, extra)` | 发送文本消息，返回 msgId |
-| `sendMessage(message)` | 发送完整消息对象 |
+| `send(data)` | 发送字符串数据 |
 | `onAppBackground()` | 通知 App 进入后台 |
 | `onAppForeground()` | 通知 App 回到前台 |
 | `addEventListener(listener)` | 添加事件监听器 |
 | `removeEventListener(listener)` | 移除事件监听器 |
-| `getPendingQueueSize()` | 获取待发送队列大小 |
-| `getUnackedCount()` | 获取未确认消息数量 |
-| `clearPendingQueue()` | 清空待发送队列 |
 | `destroy()` | 销毁管理器，释放资源 |
 
 ### WebSocketConfig
@@ -128,9 +120,8 @@ wsManager.configure("wss://example.com/ws") {
     heartbeat {
         enabled = true
         intervalMs = 15_000L
-        timeoutMs = 5_000L
         maxMissedPongs = 3
-        pingPayload = ""
+        pingPayload = ""         // 自定义 Ping 内容
     }
     reconnect {
         enabled = true
@@ -141,36 +132,25 @@ wsManager.configure("wss://example.com/ws") {
         jitterEnabled = true
         jitterFactor = 0.25
     }
-    qos {
-        enableAck = true
-        messageTimeoutMs = 10_000L
-        maxRetries = 3
-        maxQueueSize = 100
-        resendOnReconnect = true
-    }
 
     // === 平铺写法（兼容代理） ===
     enableHeartbeat = true
     heartbeatIntervalMs = 15_000L
     enableReconnect = true
-    enableAck = true
 
     // === 基础属性 ===
     connectTimeoutMs = 10_000L
     lifecycleAware = true
-    fetchOfflineOnResume = true
     headers = mapOf("Authorization" to "Bearer token")
 
     // === 事件回调 ===
     onConnected = { url -> }
     onDisconnected = { reason, code, msg -> }
-    onMessage = { message -> }
+    onMessage = { data -> }        // 原始字符串，格式由业务方自行解析
     onError = { error -> }
     onStateChanged = { oldState, newState -> }
     onReconnecting = { attempt, delayMs -> }
-    onMessageAcked = { msgId -> }
     onHeartbeat = { type -> }
-    onFetchOfflineMessages = { }
 }
 ```
 
@@ -180,12 +160,12 @@ wsManager.configure("wss://example.com/ws") {
 |------|------|
 | `Connected(url)` | 连接成功 |
 | `Disconnected(reason, code, message)` | 连接断开 |
-| `MessageReceived(message)` | 收到消息 |
-| `MessageAcked(msgId)` | 消息已确认 |
+| `MessageReceived(data)` | 收到消息（原始字符串） |
 | `Error(error)` | 发生错误 |
 | `StateChanged(oldState, newState)` | 状态变化 |
 | `Heartbeat(type)` | 心跳事件 |
 | `Reconnecting(attempt, delayMs)` | 重连事件 |
+| `NetworkChanged(isAvailable, networkType)` | 网络状态变化 |
 
 ### 状态调试组件（可选）
 
@@ -194,7 +174,6 @@ wsManager.configure("wss://example.com/ws") {
 WebSocketStatusView(manager = wsManager) {
     showUrl = true
     showHeartbeat = true
-    showQueue = true
     theme {
         backgroundColor = 0xFFF5F5F5
         textColor = 0xFF333333
@@ -269,9 +248,9 @@ createExternalModule(moduleName: string): KuiklyRenderExternalModule | null {
 KuiklyWebsocket/
 ├── KuiklyWebsocket/              # KMP 核心组件模块
 │   └── src/commonMain/kotlin/com/tencent/kuiklybase/websocket/
-│       ├── WebSocketData.kt             # 数据模型（状态、消息、事件）
-│       ├── WebSocketConfig.kt           # 配置类（心跳/重连/ACK/DSL 分组）
-│       ├── WebSocketManager.kt          # 核心管理器（5 大功能实现）
+│       ├── WebSocketData.kt             # 数据模型（状态、事件）
+│       ├── WebSocketConfig.kt           # 配置类（心跳/重连/DSL 分组）
+│       ├── WebSocketManager.kt          # 核心管理器（连接管理）
 │       ├── WebSocketNativeBridge.kt     # 原生端桥接接口定义
 │       ├── WebSocketModule.kt           # Kuikly Module 封装
 │       └── WebSocketView.kt            # 状态监控 UI 组件（可选）
@@ -291,11 +270,20 @@ KuiklyWebsocket/
 └── README.md
 ```
 
+## 设计理念
+
+组件只负责**连接管理层**（心跳保活、断线重连、生命周期、网络感知），不限定消息格式和业务协议。这意味着：
+
+- `send(data)` 直接发送原始字符串，业务方自行决定 JSON/Protobuf/自定义格式
+- `onMessage` 回调返回原始字符串，业务方自行解析
+- ACK、去重、消息队列等上层协议由业务方根据需要自行实现
+
+这样做的好处是组件不与任何服务端协议耦合，可以适配各种 WebSocket 使用场景。
+
 ## 注意事项
 
 1. **必须使用 `wss://`**：组件强制要求加密连接，配置校验会拦截 `ws://` 地址
 2. **心跳间隔建议 15~30 秒**：太短浪费流量，太长可能被 NAT 超时
 3. **指数退避不要修改为固定间隔**：固定间隔重连在大规模断线时会导致服务端雪崩
-4. **ACK 机制需要服务端配合**：服务端收到消息后需返回 ACK 格式的响应
-5. **后台断开是设计如此**：移动端后台长连接浪费电量，应依赖系统推送通知
-6. **销毁时必须调用 `destroy()`**：避免定时器泄漏和内存泄漏
+4. **后台断开是设计如此**：移动端后台长连接浪费电量，应依赖系统推送通知
+5. **销毁时必须调用 `destroy()`**：避免定时器泄漏和内存泄漏

@@ -3,6 +3,8 @@ package com.tencent.kuiklybase.websocket
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.tencent.kuikly.core.render.android.export.KuiklyRenderBaseModule
+import com.tencent.kuikly.core.render.android.export.KuiklyRenderCallback
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -15,23 +17,15 @@ import java.util.concurrent.TimeUnit
 /**
  * Android 端 WebSocket 原生 Module
  *
- * 基于 OkHttp WebSocket 实现，提供底层 WebSocket 通信能力。
- * 通过 Kuikly Module 机制与 KMP 层的 WebSocketManager 交互。
+ * 基于 OkHttp 实现，继承 KuiklyRenderBaseModule。
+ * KMP 层通过 toNative 调用 call()，原生端通过 keepCallbackAlive 的 callback 回传事件。
  *
- * 使用方式（在 Android 宿主 Adapter 中注册）：
+ * 注册方式：
  * ```kotlin
- * override fun createExternalModule(moduleName: String): KuiklyRenderExternalModule? {
- *     return when (moduleName) {
- *         "KRWebSocketModule" -> KRWebSocketModule()
- *         else -> null
- *     }
- * }
+ * moduleExport(KRWebSocketModule.MODULE_NAME) { KRWebSocketModule() }
  * ```
- *
- * 依赖：
- * - OkHttp 4.x+（`implementation("com.squareup.okhttp3:okhttp:4.12.0")`）
  */
-class KRWebSocketModule {
+class KRWebSocketModule : KuiklyRenderBaseModule() {
 
     companion object {
         const val MODULE_NAME = "KRWebSocketModule"
@@ -43,95 +37,137 @@ class KRWebSocketModule {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val timers = ConcurrentHashMap<String, Runnable>()
 
-    /** KMP 层回调接口（由框架注入） */
-    var onCallback: ((type: String, data: String) -> Unit)? = null
+    /** connect 时传入的常驻回调，用于回传所有 WebSocket 事件 */
+    private var wsEventCallback: KuiklyRenderCallback? = null
+
+    /** 各定时器对应的常驻回调 */
+    private val timerCallbacks = ConcurrentHashMap<String, KuiklyRenderCallback>()
+
+    /** 网络监听的常驻回调 */
+    private var networkEventCallback: KuiklyRenderCallback? = null
+
+    override fun call(method: String, params: String?, callback: KuiklyRenderCallback?): Any? {
+        val json = if (!params.isNullOrEmpty()) JSONObject(params) else JSONObject()
+        return when (method) {
+            "connect" -> {
+                wsEventCallback = callback
+                val url = json.optString("url", "")
+                val timeoutMs = json.optLong("timeoutMs", 10000L)
+                val headersJson = json.optJSONObject("headers")
+                val headers = mutableMapOf<String, String>()
+                headersJson?.keys()?.forEach { key ->
+                    headers[key] = headersJson.optString(key, "")
+                }
+                connect(url, headers, timeoutMs)
+            }
+            "disconnect" -> {
+                disconnect(json.optInt("code", 1000), json.optString("reason", ""))
+            }
+            "send" -> {
+                send(json.optString("data", ""))
+            }
+            "startTimer" -> {
+                val timerId = json.optString("timerId", "")
+                Log.d(TAG, "startTimer: timerId=$timerId, interval=${json.optLong("intervalMs", 0)}, repeating=${json.optBoolean("repeating", false)}")
+                timerCallbacks[timerId] = callback ?: return null
+                startTimer(timerId, json.optLong("intervalMs", 0), json.optBoolean("repeating", false))
+            }
+            "stopTimer" -> {
+                val timerId = json.optString("timerId", "")
+                timerCallbacks.remove(timerId)
+                stopTimer(timerId)
+            }
+            "registerNetwork" -> {
+                networkEventCallback = callback
+                // TODO: 实现 ConnectivityManager 网络监听
+            }
+            "unregisterNetwork" -> {
+                networkEventCallback = null
+                // TODO: 取消网络监听
+            }
+            else -> {
+                Log.w(TAG, "Unknown method: $method")
+            }
+        }
+    }
 
     /**
-     * 建立 WebSocket 连接
+     * 通过常驻 callback 回传事件到 KMP 层
      */
-    fun connect(url: String, headers: Map<String, String>, timeoutMs: Long) {
-        // 关闭已有连接
+    private fun notifyEvent(callback: KuiklyRenderCallback?, type: String, data: String = "") {
+        callback?.invoke(mapOf("type" to type, "data" to data))
+    }
+
+    // ===== WebSocket =====
+
+    private fun connect(url: String, headers: Map<String, String>, timeoutMs: Long) {
         webSocket?.close(1000, "Reconnecting")
         webSocket = null
 
         client = OkHttpClient.Builder()
             .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-            .readTimeout(0, TimeUnit.MILLISECONDS) // WebSocket 不设读超时
+            .readTimeout(0, TimeUnit.MILLISECONDS)
             .writeTimeout(timeoutMs, TimeUnit.MILLISECONDS)
-            .pingInterval(0, TimeUnit.MILLISECONDS) // 由 KMP 层管理心跳
+            .pingInterval(0, TimeUnit.MILLISECONDS)
             .build()
 
         val requestBuilder = Request.Builder().url(url)
-        headers.forEach { (key, value) ->
-            requestBuilder.addHeader(key, value)
-        }
+        headers.forEach { (key, value) -> requestBuilder.addHeader(key, value) }
 
-        val request = requestBuilder.build()
-
-        webSocket = client?.newWebSocket(request, object : WebSocketListener() {
+        webSocket = client?.newWebSocket(requestBuilder.build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                Log.d(TAG, "WebSocket connected: ${response.code}")
-                mainHandler.post {
-                    onCallback?.invoke("connected", "")
-                }
+                Log.d(TAG, "Connected: ${response.code}")
+                mainHandler.post { notifyEvent(wsEventCallback, "connected") }
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                mainHandler.post {
-                    onCallback?.invoke("message", text)
-                }
+                mainHandler.post { notifyEvent(wsEventCallback, "message", text) }
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                Log.d(TAG, "WebSocket closing: $code $reason")
                 webSocket.close(code, reason)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                Log.d(TAG, "WebSocket closed: $code $reason")
+                Log.d(TAG, "Closed: $code $reason")
                 mainHandler.post {
                     val json = JSONObject().apply {
                         put("code", code)
                         put("reason", reason)
                     }
-                    onCallback?.invoke("disconnected", json.toString())
+                    notifyEvent(wsEventCallback, "disconnected", json.toString())
                 }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                Log.e(TAG, "WebSocket error: ${t.message}", t)
+                Log.e(TAG, "Error: ${t.message}", t)
                 mainHandler.post {
-                    onCallback?.invoke("error", t.message ?: "Unknown error")
+                    notifyEvent(wsEventCallback, "error", t.message ?: "Unknown error")
                 }
             }
         })
     }
 
-    /**
-     * 断开 WebSocket 连接
-     */
-    fun disconnect(code: Int, reason: String) {
+    private fun disconnect(code: Int, reason: String) {
         webSocket?.close(code, reason)
         webSocket = null
     }
 
-    /**
-     * 发送文本数据
-     */
-    fun send(data: String): Boolean {
+    private fun send(data: String): Boolean {
         return webSocket?.send(data) ?: false
     }
 
-    /**
-     * 启动定时器
-     */
-    fun startTimer(timerId: String, intervalMs: Long, repeating: Boolean, callback: () -> Unit) {
-        stopTimer(timerId) // 先清除已有定时器
+    // ===== 定时器 =====
+
+    private fun startTimer(timerId: String, intervalMs: Long, repeating: Boolean) {
+        stopTimer(timerId)
 
         if (repeating) {
             val runnable = object : Runnable {
                 override fun run() {
-                    callback()
+                    Log.d(TAG, "Timer fired: timerId=$timerId")
+                    val timerData = JSONObject().put("timerId", timerId).toString()
+                    notifyEvent(timerCallbacks[timerId], "timer", timerData)
                     if (timers.containsKey(timerId)) {
                         mainHandler.postDelayed(this, intervalMs)
                     }
@@ -142,38 +178,15 @@ class KRWebSocketModule {
         } else {
             val runnable = Runnable {
                 timers.remove(timerId)
-                callback()
+                val timerData = JSONObject().put("timerId", timerId).toString()
+                notifyEvent(timerCallbacks.remove(timerId), "timer", timerData)
             }
             timers[timerId] = runnable
             mainHandler.postDelayed(runnable, intervalMs)
         }
     }
 
-    /**
-     * 停止定时器
-     */
-    fun stopTimer(timerId: String) {
-        timers.remove(timerId)?.let {
-            mainHandler.removeCallbacks(it)
-        }
-    }
-
-    /**
-     * 销毁模块，释放所有资源
-     */
-    fun destroy() {
-        // 停止所有定时器
-        timers.forEach { (_, runnable) ->
-            mainHandler.removeCallbacks(runnable)
-        }
-        timers.clear()
-
-        // 关闭 WebSocket
-        webSocket?.close(1000, "Module destroyed")
-        webSocket = null
-
-        // 关闭 OkHttpClient
-        client?.dispatcher?.executorService?.shutdown()
-        client = null
+    private fun stopTimer(timerId: String) {
+        timers.remove(timerId)?.let { mainHandler.removeCallbacks(it) }
     }
 }

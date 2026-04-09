@@ -7,13 +7,12 @@ import com.tencent.kuikly.core.views.Text
 /**
  * WebSocket 连接状态监控组件
  *
- * 可选组件，用于在 Debug 模式下展示 WebSocket 连接状态、心跳、队列等信息。
+ * 可选组件，用于在 Debug 模式下展示 WebSocket 连接状态和心跳信息。
  *
  * 使用方式：
  * ```kotlin
  * WebSocketStatusView(manager = wsManager) {
  *     showHeartbeat = true
- *     showQueue = true
  *     theme { primaryColor = 0xFF4F8FFF }
  * }
  * ```
@@ -84,19 +83,6 @@ fun ViewContainer<*, *>.WebSocketStatusView(
                 }
             }
         }
-
-        // 消息队列信息
-        if (cfg.showQueue) {
-            Text {
-                attr {
-                    val pending = manager.getPendingQueueSize()
-                    val unacked = manager.getUnackedCount()
-                    text("队列: 待发送 $pending / 未确认 $unacked")
-                    fontSize(11f)
-                    color(Color(cfg.themeOptions.secondaryTextColor))
-                }
-            }
-        }
     }
 }
 
@@ -107,7 +93,6 @@ class WebSocketStatusConfig {
     var width: Float = 300f
     var showUrl: Boolean = true
     var showHeartbeat: Boolean = true
-    var showQueue: Boolean = true
 
     internal val themeOptions = StatusThemeOptions()
 
@@ -122,22 +107,16 @@ class StatusThemeOptions {
     var secondaryTextColor: Long = 0xFF999999
 }
 
-/**
- * 获取状态对应的颜色
- */
 private fun getStateColor(state: WebSocketState): Long {
     return when (state) {
-        WebSocketState.CONNECTED -> 0xFF4CAF50       // 绿色
-        WebSocketState.CONNECTING -> 0xFFFF9800       // 橙色
-        WebSocketState.RECONNECTING -> 0xFFFF9800     // 橙色
-        WebSocketState.DISCONNECTED -> 0xFFF44336     // 红色
-        WebSocketState.CLOSED -> 0xFF9E9E9E           // 灰色
+        WebSocketState.CONNECTED -> 0xFF4CAF50
+        WebSocketState.CONNECTING -> 0xFFFF9800
+        WebSocketState.RECONNECTING -> 0xFFFF9800
+        WebSocketState.DISCONNECTED -> 0xFFF44336
+        WebSocketState.CLOSED -> 0xFF9E9E9E
     }
 }
 
-/**
- * 获取状态对应的文本
- */
 private fun getStateText(state: WebSocketState): String {
     return when (state) {
         WebSocketState.CONNECTED -> "已连接"

@@ -3,24 +3,24 @@ package com.example.myapplication
 import com.tencent.kuikly.core.annotations.Page
 import com.tencent.kuikly.core.base.*
 import com.tencent.kuikly.core.reactive.handler.*
+import com.tencent.kuikly.core.module.Module
 import com.tencent.kuikly.core.views.*
 import com.tencent.kuikly.core.views.compose.Button
 import com.example.myapplication.base.BasePager
-import com.tencent.kuiklybase.websocket.WebSocketManager
+import com.tencent.kuiklybase.websocket.WebSocketModule
 import com.tencent.kuiklybase.websocket.WebSocketState
 import com.tencent.kuiklybase.websocket.HeartbeatType
 
 /**
  * WebSocket Demo 页面
  *
- * 演示 KuiklyWebsocket 组件的 5 大核心功能：
- * 1. 心跳机制（Ping-Pong）
+ * 演示 KuiklyWebsocket 组件的 4 大核心功能：
+ * 1. 心跳机制（Ping-Pong 保活）
  * 2. 断线自动重连（指数退避）
  * 3. App 生命周期感知
- * 4. 消息可靠性保证（ACK）
- * 5. 强制 WSS 加密
+ * 4. 网络状态主动防御
  */
-@Page("websocket_demo", supportInLocal = true)
+@Page("router", supportInLocal = true)
 internal class WebSocketDemoPage : BasePager() {
 
     // ===== 响应式状态 =====
@@ -29,16 +29,24 @@ internal class WebSocketDemoPage : BasePager() {
     var inputText by observable("")
     var heartbeatInfo by observable("心跳: 未启动")
     var reconnectInfo by observable("重连: 未触发")
-    var queueInfo by observable("队列: 待发送 0 / 未确认 0")
 
-    // ===== WebSocket 管理器 =====
-    private val wsManager = WebSocketManager()
+    // ===== WebSocket Module =====
+    private lateinit var wsModule: WebSocketModule
+    private val wsManager get() = wsModule.manager
 
     // ===== Demo 配置 =====
-    private val wsUrl = "wss://echo.websocket.org" // 公开的 WebSocket 测试服务器
+    private val wsUrl = "wss://ws.postman-echo.com/raw"
+
+    override fun createExternalModules(): Map<String, Module>? {
+        return mapOf(
+            WebSocketModule.MODULE_NAME to WebSocketModule()
+        )
+    }
 
     override fun created() {
         super.created()
+        wsModule = acquireModule(WebSocketModule.MODULE_NAME)
+        wsModule.ensureBridge()
         setupWebSocket()
     }
 
@@ -47,36 +55,23 @@ internal class WebSocketDemoPage : BasePager() {
             // 1. 心跳配置
             heartbeat {
                 enabled = true
-                intervalMs = 15_000L        // 15 秒发送一次 Ping
-                timeoutMs = 5_000L          // 5 秒等待 Pong
-                maxMissedPongs = 3           // 连续丢失 3 次 Pong 断开
+                intervalMs = 15_000L
+                maxMissedPongs = 3
+                pingPayload = "ping"
             }
 
             // 2. 断线重连配置（指数退避）
             reconnect {
                 enabled = true
-                initialDelayMs = 2_000L     // 第 1 次：2 秒
-                maxDelayMs = 60_000L        // 最大：60 秒
-                backoffMultiplier = 2.0     // 每次翻倍
-                jitterEnabled = true        // 随机抖动
-                maxAttempts = 10            // 最多重连 10 次
+                initialDelayMs = 2_000L
+                maxDelayMs = 60_000L
+                backoffMultiplier = 2.0
+                jitterEnabled = true
+                maxAttempts = 10
             }
 
             // 3. 生命周期感知
             lifecycleAware = true
-            fetchOfflineOnResume = true
-
-            // 4. 消息可靠性（ACK）
-            qos {
-                enableAck = true
-                messageTimeoutMs = 10_000L  // ACK 等待 10 秒
-                maxRetries = 3              // 最多重发 3 次
-                maxQueueSize = 100          // 队列最大 100 条
-                resendOnReconnect = true    // 重连后自动重发
-            }
-
-            // 5. 强制 WSS
-            // url 已经使用 wss://，配置校验会自动检查
 
             // 事件回调
             onConnected = { url ->
@@ -89,16 +84,15 @@ internal class WebSocketDemoPage : BasePager() {
                 appendLog("[断开] 原因: $reason, code=$code, msg=$msg")
             }
 
-            onMessage = { message ->
-                appendLog("[收到] ${message.content}")
-                updateQueueInfo()
+            onMessage = { data ->
+                appendLog("[收到] $data")
             }
 
             onError = { error ->
                 appendLog("[错误] $error")
             }
 
-            onStateChanged = { oldState, newState ->
+            onStateChanged = { _, newState ->
                 connectionState = getStateText(newState)
             }
 
@@ -107,21 +101,12 @@ internal class WebSocketDemoPage : BasePager() {
                 appendLog("[重连] 第 ${attempt} 次重连，延迟 ${delay}ms")
             }
 
-            onMessageAcked = { msgId ->
-                appendLog("[ACK] 消息已确认: $msgId")
-                updateQueueInfo()
-            }
-
             onHeartbeat = { type ->
                 heartbeatInfo = when (type) {
                     HeartbeatType.PING_SENT -> "心跳: Ping 已发送"
                     HeartbeatType.PONG_RECEIVED -> "心跳: Pong 已收到"
                     HeartbeatType.TIMEOUT -> "心跳: 超时!"
                 }
-            }
-
-            onFetchOfflineMessages = {
-                appendLog("[离线] 拉取离线消息...")
             }
         }
     }
@@ -170,7 +155,6 @@ internal class WebSocketDemoPage : BasePager() {
                         StatusRow("状态", { ctx.connectionState })
                         StatusRow("心跳", { ctx.heartbeatInfo })
                         StatusRow("重连", { ctx.reconnectInfo })
-                        StatusRow("队列", { ctx.queueInfo })
                     }
 
                     // === 操作按钮区域 ===
@@ -195,11 +179,6 @@ internal class WebSocketDemoPage : BasePager() {
                             ActionButton("模拟前台", 0xFF2196F3) {
                                 ctx.wsManager.onAppForeground()
                                 ctx.appendLog("[生命周期] App 回到前台")
-                            }
-                            ActionButton("清空队列", 0xFF9E9E9E) {
-                                ctx.wsManager.clearPendingQueue()
-                                ctx.updateQueueInfo()
-                                ctx.appendLog("[操作] 清空待发送队列")
                             }
                         }
                     }
@@ -235,9 +214,8 @@ internal class WebSocketDemoPage : BasePager() {
                             }
                             ActionButton("发送", 0xFF4F8FFF) {
                                 if (ctx.inputText.isNotEmpty()) {
-                                    val msgId = ctx.wsManager.send(ctx.inputText)
-                                    ctx.appendLog("[发送] ${ctx.inputText} (msgId=$msgId)")
-                                    ctx.updateQueueInfo()
+                                    ctx.wsManager.send(ctx.inputText)
+                                    ctx.appendLog("[发送] ${ctx.inputText}")
                                 }
                             }
                         }
@@ -250,7 +228,6 @@ internal class WebSocketDemoPage : BasePager() {
                         ConfigRow("心跳间隔", "${ctx.wsManager.config.heartbeatOptions.intervalMs / 1000}s")
                         ConfigRow("最大丢失 Pong", "${ctx.wsManager.config.heartbeatOptions.maxMissedPongs} 次")
                         ConfigRow("重连策略", "指数退避 (2s → 4s → 8s → ... → 60s)")
-                        ConfigRow("ACK 机制", if (ctx.wsManager.config.qosOptions.enableAck) "启用" else "禁用")
                         ConfigRow("生命周期感知", if (ctx.wsManager.config.lifecycleAware) "启用" else "禁用")
                     }
 
@@ -285,14 +262,9 @@ internal class WebSocketDemoPage : BasePager() {
     private fun appendLog(text: String) {
         logSeq++
         messageLog = "[#${logSeq}] $text\n$messageLog"
-        // 限制日志长度
         if (messageLog.length > 5000) {
             messageLog = messageLog.substring(0, 5000)
         }
-    }
-
-    private fun updateQueueInfo() {
-        queueInfo = "队列: 待发送 ${wsManager.getPendingQueueSize()} / 未确认 ${wsManager.getUnackedCount()}"
     }
 
     private fun getStateText(state: WebSocketState): String {
@@ -313,9 +285,6 @@ internal class WebSocketDemoPage : BasePager() {
 
 // ===== Demo UI 辅助组件 =====
 
-/**
- * 区块标题组件
- */
 private fun ViewContainer<*, *>.SectionView(
     title: String,
     content: ViewContainer<*, *>.() -> Unit
@@ -345,9 +314,6 @@ private fun ViewContainer<*, *>.SectionView(
     }
 }
 
-/**
- * 状态信息行
- */
 private fun ViewContainer<*, *>.StatusRow(
     label: String,
     value: () -> String
@@ -376,9 +342,6 @@ private fun ViewContainer<*, *>.StatusRow(
     }
 }
 
-/**
- * 配置信息行
- */
 private fun ViewContainer<*, *>.ConfigRow(
     label: String,
     value: String
@@ -405,9 +368,6 @@ private fun ViewContainer<*, *>.ConfigRow(
     }
 }
 
-/**
- * 操作按钮
- */
 private fun ViewContainer<*, *>.ActionButton(
     title: String,
     bgColor: Long,

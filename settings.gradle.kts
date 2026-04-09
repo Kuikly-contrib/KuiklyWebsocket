@@ -26,5 +26,6 @@ rootProject.name = "KuiklyWebsocket"
 include(":androidApp")
 include(":shared")
 include(":KuiklyWebsocket")
+include(":KuiklyWebsocketAndroid")
 // include(":h5App")
 // include(":miniApp")

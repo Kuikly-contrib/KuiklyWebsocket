@@ -5,26 +5,17 @@ package com.tencent.kuiklybase.websocket
  *
  * 支持 DSL 分组 + 平铺兼容两种写法：
  * ```kotlin
- * WebSocketClient("wss://example.com/ws") {
- *     // 平铺写法
- *     enableHeartbeat = true
- *     heartbeatIntervalMs = 15000L
- *
- *     // 分组写法
+ * manager.configure("wss://example.com/ws") {
  *     heartbeat {
  *         intervalMs = 15000L
- *         timeoutMs = 5000L
  *         maxMissedPongs = 3
  *     }
  *     reconnect {
  *         enabled = true
- *         maxAttempts = Int.MAX_VALUE
  *         initialDelayMs = 2000L
+ *         maxDelayMs = 60000L
  *     }
- *     qos {
- *         enableAck = true
- *         messageTimeoutMs = 10000L
- *     }
+ *     onMessage = { data -> println("收到: $data") }
  * }
  * ```
  */
@@ -47,9 +38,6 @@ class WebSocketConfig {
     /** 是否启用 App 生命周期感知 */
     var lifecycleAware: Boolean = true
 
-    /** 回到前台时是否自动拉取离线消息 */
-    var fetchOfflineOnResume: Boolean = true
-
     // ===== 事件回调 =====
 
     /** 连接成功回调 */
@@ -58,8 +46,8 @@ class WebSocketConfig {
     /** 连接断开回调 */
     var onDisconnected: ((WebSocketCloseReason, Int, String) -> Unit)? = null
 
-    /** 收到消息回调 */
-    var onMessage: ((WebSocketMessage) -> Unit)? = null
+    /** 收到消息回调（原始字符串，格式由业务方自行解析） */
+    var onMessage: ((String) -> Unit)? = null
 
     /** 错误回调 */
     var onError: ((String) -> Unit)? = null
@@ -70,20 +58,13 @@ class WebSocketConfig {
     /** 重连事件回调 */
     var onReconnecting: ((Int, Long) -> Unit)? = null
 
-    /** 消息 ACK 回调 */
-    var onMessageAcked: ((String) -> Unit)? = null
-
     /** 心跳事件回调 */
     var onHeartbeat: ((HeartbeatType) -> Unit)? = null
-
-    /** 回到前台时的离线消息拉取回调（业务方实现具体拉取逻辑） */
-    var onFetchOfflineMessages: (() -> Unit)? = null
 
     // ===== DSL 分组属性 =====
 
     val heartbeatOptions = HeartbeatOptions()
     val reconnectOptions = ReconnectOptions()
-    val qosOptions = QoSOptions()
 
     /** 心跳配置分组 */
     fun heartbeat(block: HeartbeatOptions.() -> Unit) {
@@ -93,11 +74,6 @@ class WebSocketConfig {
     /** 重连配置分组 */
     fun reconnect(block: ReconnectOptions.() -> Unit) {
         reconnectOptions.block()
-    }
-
-    /** 消息可靠性配置分组 */
-    fun qos(block: QoSOptions.() -> Unit) {
-        qosOptions.block()
     }
 
     // ===== 向后兼容代理属性 =====
@@ -116,11 +92,6 @@ class WebSocketConfig {
     var enableReconnect: Boolean
         get() = reconnectOptions.enabled
         set(value) { reconnectOptions.enabled = value }
-
-    /** 是否启用消息 ACK */
-    var enableAck: Boolean
-        get() = qosOptions.enableAck
-        set(value) { qosOptions.enableAck = value }
 
     /**
      * 校验配置合法性
@@ -152,9 +123,6 @@ class HeartbeatOptions {
 
     /** 心跳发送间隔（毫秒），默认 15 秒 */
     var intervalMs: Long = 15_000L
-
-    /** 等待 Pong 响应超时时间（毫秒），默认 5 秒 */
-    var timeoutMs: Long = 5_000L
 
     /** 连续丢失 Pong 的最大次数，超过后认为连接已死 */
     var maxMissedPongs: Int = 3
@@ -192,7 +160,6 @@ class ReconnectOptions {
      * 计算第 N 次重连的延迟时间（指数退避 + 可选抖动）
      */
     fun calculateDelay(attempt: Int): Long {
-        // 指数退避：initialDelay * multiplier^(attempt-1)
         var delay = initialDelayMs
         repeat(attempt - 1) {
             delay = (delay * backoffMultiplier).toLong()
@@ -203,7 +170,6 @@ class ReconnectOptions {
         }
         delay = delay.coerceAtMost(maxDelayMs)
 
-        // 可选随机抖动
         if (jitterEnabled && jitterFactor > 0.0) {
             val jitterRange = (delay * jitterFactor).toLong()
             val jitter = (-jitterRange..jitterRange).random()
@@ -212,24 +178,4 @@ class ReconnectOptions {
 
         return delay
     }
-}
-
-/**
- * 消息可靠性配置 (QoS / ACK)
- */
-class QoSOptions {
-    /** 是否启用 ACK 确认机制 */
-    var enableAck: Boolean = true
-
-    /** 等待 ACK 超时时间（毫秒），超时后自动重发 */
-    var messageTimeoutMs: Long = 10_000L
-
-    /** 单条消息最大重发次数 */
-    var maxRetries: Int = 3
-
-    /** 待发送队列最大容量 */
-    var maxQueueSize: Int = 100
-
-    /** 重连后是否自动重发队列中的消息 */
-    var resendOnReconnect: Boolean = true
 }
