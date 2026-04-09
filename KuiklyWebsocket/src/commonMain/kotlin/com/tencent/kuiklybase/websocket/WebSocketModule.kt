@@ -118,12 +118,9 @@ class WebSocketModule : Module() {
      */
     private fun handleNativeEvent(result: Any?) {
         val resultStr = result?.toString() ?: return
-        println("[WS-HB] handleNativeEvent raw: $resultStr")
         val json = try { JSONObject(resultStr) } catch (e: Exception) { return }
         val type = json.optString("type", "")
         val data = json.optString("data", "")
-
-        println("[WS-HB] handleNativeEvent type=$type data=$data")
 
         when (type) {
             CALLBACK_CONNECTED -> manager.onNativeConnected()

@@ -68,7 +68,6 @@ class KRWebSocketModule : KuiklyRenderBaseModule() {
             }
             "startTimer" -> {
                 val timerId = json.optString("timerId", "")
-                Log.d(TAG, "startTimer: timerId=$timerId, interval=${json.optLong("intervalMs", 0)}, repeating=${json.optBoolean("repeating", false)}")
                 timerCallbacks[timerId] = callback ?: return null
                 startTimer(timerId, json.optLong("intervalMs", 0), json.optBoolean("repeating", false))
             }
@@ -93,9 +92,13 @@ class KRWebSocketModule : KuiklyRenderBaseModule() {
 
     /**
      * 通过常驻 callback 回传事件到 KMP 层
+     * 传 JSON 字符串而非 Map，确保 KMP 侧 JSONObject 能正确解析
      */
     private fun notifyEvent(callback: KuiklyRenderCallback?, type: String, data: String = "") {
-        callback?.invoke(mapOf("type" to type, "data" to data))
+        val json = JSONObject()
+        json.put("type", type)
+        json.put("data", data)
+        callback?.invoke(json.toString())
     }
 
     // ===== WebSocket =====
@@ -165,7 +168,6 @@ class KRWebSocketModule : KuiklyRenderBaseModule() {
         if (repeating) {
             val runnable = object : Runnable {
                 override fun run() {
-                    Log.d(TAG, "Timer fired: timerId=$timerId")
                     val timerData = JSONObject().put("timerId", timerId).toString()
                     notifyEvent(timerCallbacks[timerId], "timer", timerData)
                     if (timers.containsKey(timerId)) {

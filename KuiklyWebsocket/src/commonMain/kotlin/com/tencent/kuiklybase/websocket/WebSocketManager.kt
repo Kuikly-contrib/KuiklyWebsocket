@@ -164,7 +164,6 @@ class WebSocketManager {
      * 原生端通知：连接成功
      */
     fun onNativeConnected() {
-        println("[WS-HB] onNativeConnected called, heartbeatEnabled=${config.heartbeatOptions.enabled}")
         updateState(WebSocketState.CONNECTED)
         reconnectAttempt = 0
         missedPongs = 0
@@ -296,9 +295,7 @@ class WebSocketManager {
         val intervalMs = config.heartbeatOptions.intervalMs
         heartbeatTimerId = generateTimerId("hb")
 
-        println("[WS-HB] startHeartbeat: timerId=$heartbeatTimerId, interval=${intervalMs}ms, bridge=${nativeBridge != null}")
         nativeBridge?.startTimer(heartbeatTimerId!!, intervalMs, true) {
-            println("[WS-HB] onHeartbeatTick triggered!")
             onHeartbeatTick()
         }
     }
