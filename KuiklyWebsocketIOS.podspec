@@ -4,9 +4,10 @@ Pod::Spec.new do |s|
   s.summary      = 'KuiklyWebsocket iOS native module'
   s.homepage     = 'https://git.woa.com/aspect-aspect/KuiklyWebsocket'
   s.license      = { :type => 'MIT' }
-  s.author       = 'aspect'
-  s.source       = { :git => '', :tag => s.version.to_s }
+  s.author       = 'Kuikly'
+  s.source       = { :git => 'https://git.woa.com/aspect-aspect/KuiklyWebsocket.git', :tag => s.version.to_s }
   s.platform     = :ios, '14.1'
-  s.source_files = '*.{h,m}'
-  s.frameworks   = 'Foundation'
+  s.source_files = 'KuiklyWebsocketIOS/**/*.{h,m}'
+  s.frameworks   = 'Foundation', 'Network'
+  s.dependency 'OpenKuiklyIOSRender', '~> 2.7.0'
 end

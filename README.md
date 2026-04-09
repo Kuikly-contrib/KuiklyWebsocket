@@ -1,6 +1,6 @@
 # KuiklyWebsocket
 
-基于 Kotlin Multiplatform 的跨端 WebSocket 连接管理组件，为 Kuikly 框架提供可靠的 WebSocket 连接能力。
+Kotlin Multiplatform 的跨端 WebSocket 连接管理组件，为 Kuikly 框架提供可靠的 WebSocket 连接能力。
 
 ## 核心功能
 
@@ -40,11 +40,46 @@
 
 ## 接入指南
 
-### Maven 依赖
-
+### 跨端层
 ```kotlin
 // KMP 模块
-implementation("com.tencent.kuiklybase:KuiklyWebsocket:{version}")
+implementation("com.tencent.kuiklybase:KuiklyWebsocket:1.0.0-2.0.21")
+```
+
+### Android 原生层
+
+1. 添加依赖（OkHttp 已包含在模块内部）：
+```groovy
+implementation("com.tencent.kuiklybase:KuiklyWebsocketAndroid:1.0.0-2.0.21")
+```
+
+2. 在 Adapter 中注册：
+```kotlin
+moduleExport(KRWebSocketModule.MODULE_NAME) { KRWebSocketModule() }
+```
+
+### iOS 原生层
+
+通过 CocoaPods 引入：
+```ruby
+pod 'KuiklyWebsocketIOS', :git => 'https://github.com/Kuikly-contrib/KuiklyWebsocket', :branch => 'main'
+```
+
+> iOS 端继承 `KRBaseModule`，框架通过 `NSClassFromString` 自动发现，无需手动注册。
+
+### 鸿蒙原生层
+
+1. 安装 HAR 包：
+```bash
+ohpm install @yuki8273/kuikly-websocket
+```
+
+2. 在 `KuiklyViewDelegate` 中注册：
+```ets
+import { KRWebSocketModule } from '@yuki8273/kuikly-websocket'
+
+// getCustomRenderModuleCreatorRegisterMap() 中添加：
+map.set(KRWebSocketModule.MODULE_NAME, () => new KRWebSocketModule())
 ```
 
 ### 快速使用
@@ -113,6 +148,7 @@ class MyPage : BasePager() {
     override fun created() {
         super.created()
         val wsModule = acquireModule<WebSocketModule>(WebSocketModule.MODULE_NAME)
+        wsModule.ensureBridge()  // 必须在首次使用前调用
         wsModule.manager.configure("wss://example.com/ws") {
             // ... 配置
         }
@@ -211,115 +247,3 @@ WebSocketStatusView(manager = wsManager) {
     }
 }
 ```
-
-## 原生端集成
-
-### Android
-
-1. 添加 OkHttp 依赖：
-```groovy
-implementation("com.squareup.okhttp3:okhttp:4.12.0")
-```
-
-2. 复制 `KuiklyWebsocketAndroid/` 目录中的 `KRWebSocketModule.kt` 到项目中
-
-3. 在 Adapter 中注册：
-```kotlin
-override fun createExternalModule(moduleName: String): KuiklyRenderExternalModule? {
-    if (moduleName == "KRWebSocketModule") return KRWebSocketModule()
-    return null
-}
-```
-
-### iOS
-
-1. 复制 `KuiklyWebsocketIOS/` 目录中的 `KRWebSocketModule.h` 和 `KRWebSocketModule.m` 到项目中
-
-2. 在 Adapter 中注册：
-```objc
-- (id<KuiklyRenderExternalModule>)createExternalModuleWithName:(NSString *)moduleName {
-    if ([moduleName isEqualToString:@"KRWebSocketModule"]) {
-        return [[KRWebSocketModule alloc] init];
-    }
-    return nil;
-}
-```
-
-### 鸿蒙
-
-1. 安装 HAR 包：
-```bash
-ohpm install @yuki8273/kuikly-websocket
-```
-
-2. 在 Adapter 中注册：
-```ets
-import { KRWebSocketModule } from '@yuki8273/kuikly-websocket'
-
-registerExternalModule("KRWebSocketModule", () => new KRWebSocketModule())
-```
-
-## 发布到 Maven
-
-```bash
-# 默认发布（配置从 gradle.properties 读取）
-./publish-maven.sh
-
-# 指定版本
-./publish-maven.sh -v 1.0.1
-
-# 发布 SNAPSHOT
-./publish-maven.sh -s true
-
-# 发布到本地（调试用）
-./publish-maven.sh -l true
-```
-
-## 源码结构
-
-```
-KuiklyWebsocket/
-├── KuiklyWebsocket/              # KMP 核心组件模块
-│   └── src/commonMain/kotlin/com/tencent/kuiklybase/websocket/
-│       ├── WebSocketData.kt             # 数据模型（状态、事件）
-│       ├── WebSocketConfig.kt           # 配置类（心跳/重连/DSL 分组）
-│       ├── WebSocketManager.kt          # 核心管理器（连接管理）
-│       ├── WebSocketNativeBridge.kt     # 原生端桥接接口定义
-│       ├── WebSocketModule.kt           # Kuikly Module 封装
-│       └── WebSocketView.kt            # 状态监控 UI 组件（可选）
-├── KuiklyWebsocketAndroid/              # Android 原生 Module
-│   └── KRWebSocketModule.kt            # 基于 OkHttp WebSocket
-├── KuiklyWebsocketIOS/                  # iOS 原生 Module
-│   ├── KRWebSocketModule.h
-│   └── KRWebSocketModule.m             # 基于 NSURLSessionWebSocketTask
-├── KuiklyWebsocketOhos/                 # 鸿蒙原生 Module
-│   └── KRWebSocketModule.ets           # 基于 @ohos.net.webSocket
-├── shared/                              # Demo 共享模块
-│   └── WebSocketDemoPage.kt            # Demo 页面
-├── androidApp/                          # Android Demo 宿主
-├── iosApp/                              # iOS Demo 宿主
-├── ohosApp/                             # 鸿蒙 Demo 宿主
-├── publish-maven.sh                     # 发布脚本
-└── README.md
-```
-
-## 设计理念
-
-组件只负责**连接管理层**（心跳保活、断线重连、生命周期、网络感知），不限定消息格式和业务协议。这意味着：
-
-- `send(data)` 发送文本帧，`sendBinary(data)` 发送二进制帧
-- `onMessage` 回调返回原始字符串，`onBinaryMessage` 回调返回原始 ByteArray
-- 所有回调均保证在主线程（UI 线程）触发，业务方可安全更新 UI
-- ACK、去重、消息队列等上层协议由业务方根据需要自行实现
-
-这样做的好处是组件不与任何服务端协议耦合，可以适配各种 WebSocket 使用场景（JSON、Protobuf、FlatBuffers 等）。
-
-## 注意事项
-
-1. **默认强制 `wss://`**：组件默认要求加密连接。如需本地调试，可设置 `allowCleartextInDebug = true` 允许 `ws://`，**Release 包务必关闭此开关**
-2. **心跳间隔建议 15~30 秒**：太短浪费流量，太长可能被 NAT 超时
-3. **指数退避不要修改为固定间隔**：固定间隔重连在大规模断线时会导致服务端雪崩
-4. **后台断开是设计如此**：移动端后台长连接浪费电量，应依赖系统推送通知
-5. **销毁时必须调用 `destroy()`**：避免定时器泄漏和内存泄漏
-6. **回调线程安全**：所有事件回调均在主线程触发（Android: MainLooper / iOS: main queue / 鸿蒙: UI 线程），可直接在回调中更新 UI
-7. **二进制数据传输**：KMP 与原生端之间通过 Base64 编码传递二进制数据，原生端负责编解码为实际的 WebSocket Binary Frame

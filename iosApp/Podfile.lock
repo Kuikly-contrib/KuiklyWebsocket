@@ -1,4 +1,6 @@
 PODS:
+  - KuiklyWebsocketIOS (1.0.0):
+    - OpenKuiklyIOSRender (~> 2.7.0)
   - OpenKuiklyIOSRender (2.7.0)
   - SDWebImage (5.21.5):
     - SDWebImage/Core (= 5.21.5)
@@ -6,6 +8,7 @@ PODS:
   - shared (1.0)
 
 DEPENDENCIES:
+  - KuiklyWebsocketIOS (from `../KuiklyWebsocketIOS`)
   - OpenKuiklyIOSRender (~> 2.7.0)
   - SDWebImage
   - shared (from `../shared`)
@@ -16,14 +19,17 @@ SPEC REPOS:
     - SDWebImage
 
 EXTERNAL SOURCES:
+  KuiklyWebsocketIOS:
+    :path: "../KuiklyWebsocketIOS"
   shared:
     :path: "../shared"
 
 SPEC CHECKSUMS:
+  KuiklyWebsocketIOS: 70ffad0625058d651f9f45c8b0d04aa653464df7
   OpenKuiklyIOSRender: 2e6f7be3adae40f8167bb56a3e6803d1b18fd16e
   SDWebImage: e9c98383c7572d713c1a0d7dd2783b10599b9838
   shared: 45c4d5a3fe6bf89e105d0ff0f3587f64ad21dd48
 
-PODFILE CHECKSUM: 10010cf4aa421711ee8f708033a2fae94c987409
+PODFILE CHECKSUM: 9ecc80cce2b83e18769f663a868456d492605e48
 
 COCOAPODS: 1.16.2

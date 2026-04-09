@@ -1,5 +1,10 @@
 package com.tencent.kuiklybase.websocket
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -47,6 +52,8 @@ class KRWebSocketModule : KuiklyRenderBaseModule() {
 
     /** 网络监听的常驻回调 */
     private var networkEventCallback: KuiklyRenderCallback? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var connectivityManager: ConnectivityManager? = null
 
     override fun call(method: String, params: String?, callback: KuiklyRenderCallback?): Any? {
         val json = if (!params.isNullOrEmpty()) JSONObject(params) else JSONObject()
@@ -83,11 +90,11 @@ class KRWebSocketModule : KuiklyRenderBaseModule() {
             }
             "registerNetwork" -> {
                 networkEventCallback = callback
-                // TODO: 实现 ConnectivityManager 网络监听
+                registerNetworkListener()
             }
             "unregisterNetwork" -> {
+                unregisterNetworkListener()
                 networkEventCallback = null
-                // TODO: 取消网络监听
             }
             else -> {
                 Log.w(TAG, "Unknown method: $method")
@@ -209,13 +216,77 @@ class KRWebSocketModule : KuiklyRenderBaseModule() {
         timers.remove(timerId)?.let { mainHandler.removeCallbacks(it) }
     }
 
+    // ===== 网络监听 =====
+
+    private fun registerNetworkListener() {
+        unregisterNetworkListener()
+        try {
+            val ctx = context ?: return
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            connectivityManager = cm
+
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    val type = getNetworkType(cm)
+                    mainHandler.post { notifyNetworkEvent(true, type) }
+                }
+
+                override fun onLost(network: Network) {
+                    mainHandler.post { notifyNetworkEvent(false, "none") }
+                }
+
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    val type = when {
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+                        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+                        else -> "unknown"
+                    }
+                    mainHandler.post { notifyNetworkEvent(true, type) }
+                }
+            }
+            networkCallback = cb
+            val request = NetworkRequest.Builder().build()
+            cm.registerNetworkCallback(request, cb)
+        } catch (e: Exception) {
+            Log.e(TAG, "registerNetworkListener failed", e)
+        }
+    }
+
+    private fun unregisterNetworkListener() {
+        try {
+            networkCallback?.let { connectivityManager?.unregisterNetworkCallback(it) }
+        } catch (_: Exception) {}
+        networkCallback = null
+        connectivityManager = null
+    }
+
+    private fun getNetworkType(cm: ConnectivityManager): String {
+        val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) } ?: return "unknown"
+        return when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+            else -> "unknown"
+        }
+    }
+
+    private fun notifyNetworkEvent(isAvailable: Boolean, networkType: String) {
+        val data = JSONObject().apply {
+            put("isAvailable", isAvailable)
+            put("networkType", networkType)
+        }.toString()
+        notifyEvent(networkEventCallback, "network", data)
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         timers.keys.toList().forEach { stopTimer(it) }
         timerCallbacks.clear()
+        unregisterNetworkListener()
         webSocket?.close(1000, "Module destroyed")
         webSocket = null
-        client?.dispatcher.executorService.shutdown()
+        client?.dispatcher?.executorService?.shutdown()
         client = null
         wsEventCallback = null
         networkEventCallback = null

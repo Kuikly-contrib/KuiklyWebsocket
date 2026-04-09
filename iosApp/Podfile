@@ -5,7 +5,7 @@ target 'iosApp' do
   platform :ios, '14.1'
   pod 'OpenKuiklyIOSRender' , '~> 2.7.0'
   pod 'shared', :path => '../shared'
-  pod 'KuiklyWebsocketIOS', :path => '../KuiklyWebsocketIOS'
+  pod 'KuiklyWebsocketIOS', :path => '../'
 
   pod 'SDWebImage'
 end
