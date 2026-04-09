@@ -1,0 +1,16 @@
+name: KuiklyWebsocket                     # 组件英文名，必填，纯英文不允许带空格
+displayName: ""             # 组件展示名，选填，填写后替代英文名进行展示
+version: 0.0.1                # 组件版本，必填
+apiVersion: npm/v1
+platform: kuikly
+summary: "Kotlin Multiplatform 跨端 WebSocket 连接管理组件，提供心跳、自动重连、生命周期感知等能力"     # 组件介绍摘要，必填，用于市场首页展示
+description: "为 Kuikly 框架提供可靠的 WebSocket 连接能力，支持心跳机制(Ping-Pong)、断线自动重连(指数退避)、App 生命周期感知、网络状态主动防御、强制 WSS 加密、二进制数据收发、主线程回调保证。支持 Android、iOS、鸿蒙三端。" # 组件详细介绍，必填，用于组件详情页展示
+team: "Kuikly"                  # 团队名称，必填，用于市场团队展示，由上架业务团队自行定义即可
+kotlin: 2.0.21                    # 组件的kotlin版本环境
+kuiklyType: "Kuikly组件"               # 官方KMP组件或者是Kuikly组件,kuikly组件包含自定义module和自定义view两种类别
+kuiklyTarget:                        # 以下字段标识组件可运行的平台
+  - android                     # 组件是否支持Android端运行
+  - iOS                         # 组件是否支持iOS端运行
+  - ohosNative                  # 支持native产物在鸿蒙上运行
+owner:                            # 负责人
+  - yukiykchen
