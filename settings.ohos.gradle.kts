@@ -26,7 +26,6 @@ rootProject.name = "KuiklyWebsocket"
 val buildFileName = "build.ohos.gradle.kts"
 rootProject.buildFileName = buildFileName
 
-include(":androidApp")
 include(":shared")
 include(":KuiklyWebsocket")
 project(":shared").buildFileName = buildFileName

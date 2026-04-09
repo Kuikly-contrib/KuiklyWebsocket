@@ -104,6 +104,7 @@ export class KRWebSocketModule extends KuiklyRenderBaseModule {
    * 通过常驻 callback 回传事件到 KMP 层
    */
   private notifyEvent(callback: KuiklyRenderCallback | null, type: string, data: string = ''): void {
+    console.info(`KRWebSocketModule: notifyEvent type=${type}, hasCallback=${callback !== null}`)
     if (!callback) return
     const json = JSON.stringify({ type, data })
     callback(json)
@@ -116,8 +117,9 @@ export class KRWebSocketModule extends KuiklyRenderBaseModule {
 
     this.ws = webSocket.createWebSocket()
 
-    this.ws.on('open', (err) => {
-      if (!err) {
+    this.ws.on('open', (err, value) => {
+      console.info(`KRWebSocketModule: open event fired, err=${JSON.stringify(err)}, value=${JSON.stringify(value)}`)
+      if (!err || err.code === 0) {
         this.notifyEvent(this.wsEventCallback, 'connected')
       } else {
         this.notifyEvent(this.wsEventCallback, 'error', err.message || 'Connection failed')
@@ -125,7 +127,8 @@ export class KRWebSocketModule extends KuiklyRenderBaseModule {
     })
 
     this.ws.on('message', (err, value) => {
-      if (!err) {
+      console.info(`KRWebSocketModule: message event, err=${JSON.stringify(err)}`)
+      if (!err || err.code === 0) {
         if (typeof value === 'string') {
           this.notifyEvent(this.wsEventCallback, 'message', value)
         } else if (value instanceof ArrayBuffer) {
@@ -181,13 +184,24 @@ export class KRWebSocketModule extends KuiklyRenderBaseModule {
 
   private doSendBinary(base64Data: string): void {
     if (this.ws) {
-      // Base64 解码为 ArrayBuffer
-      const helper = new util.Base64Helper()
-      const uint8 = helper.decodeSync(base64Data)
-      const arrayBuffer = uint8.buffer.slice(uint8.byteOffset, uint8.byteOffset + uint8.byteLength) as ArrayBuffer
-      this.ws.send(arrayBuffer).catch((err: Error) => {
-        this.notifyEvent(this.wsEventCallback, 'error', err.message || 'Send binary failed')
-      })
+      try {
+        const helper = new util.Base64Helper()
+        const uint8 = helper.decodeSync(base64Data)
+        // 构造独立的 ArrayBuffer，避免 shared buffer 问题
+        const ab = new ArrayBuffer(uint8.length)
+        const view = new Uint8Array(ab)
+        for (let i = 0; i < uint8.length; i++) {
+          view[i] = uint8[i]
+        }
+        this.ws.send(ab).catch((err: Error) => {
+          console.error(`KRWebSocketModule: sendBinary failed: ${err.message}`)
+          this.notifyEvent(this.wsEventCallback, 'error', err.message || 'Send binary failed')
+        })
+      } catch (e) {
+        const errMsg = (e as Error).message || 'Send binary exception'
+        console.error(`KRWebSocketModule: sendBinary exception: ${errMsg}`)
+        this.notifyEvent(this.wsEventCallback, 'error', errMsg)
+      }
     }
   }
 
