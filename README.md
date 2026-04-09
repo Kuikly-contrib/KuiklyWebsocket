@@ -216,14 +216,16 @@ override fun createExternalModule(moduleName: String): KuiklyRenderExternalModul
 
 ### 鸿蒙
 
-1. 复制 `KuiklyWebsocketOhos/` 目录中的 `KRWebSocketModule.ets` 到项目中
+1. 安装 HAR 包：
+```bash
+ohpm install @yuki8273/kuikly-websocket
+```
 
 2. 在 Adapter 中注册：
 ```ets
-createExternalModule(moduleName: string): KuiklyRenderExternalModule | null {
-    if (moduleName === 'KRWebSocketModule') return new KRWebSocketModule()
-    return null
-}
+import { KRWebSocketModule } from '@yuki8273/kuikly-websocket'
+
+registerExternalModule("KRWebSocketModule", () => new KRWebSocketModule())
 ```
 
 ## 发布到 Maven

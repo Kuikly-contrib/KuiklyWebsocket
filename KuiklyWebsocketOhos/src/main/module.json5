@@ -1,0 +1,10 @@
+{
+  "module": {
+    "name": "KuiklyWebsocketOhos",
+    "type": "har",
+    "deviceTypes": [
+      "default",
+      "tablet"
+    ]
+  }
+}

@@ -36,6 +36,18 @@
           ]
         }
       ]
+    },
+    {
+      "name": "KuiklyWebsocketOhos",
+      "srcPath": "../KuiklyWebsocketOhos",
+      "targets": [
+        {
+          "name": "default",
+          "applyToProducts": [
+            "default"
+          ]
+        }
+      ]
     }
   ]
 }
