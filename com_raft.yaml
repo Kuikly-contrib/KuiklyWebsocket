@@ -1,6 +1,6 @@
 name: KuiklyWebsocket                     # 组件英文名，必填，纯英文不允许带空格
 displayName: ""             # 组件展示名，选填，填写后替代英文名进行展示
-version: 0.0.1                # 组件版本，必填
+version: 1.0.0                # 组件版本，必填
 apiVersion: npm/v1
 platform: kuikly
 summary: "Kotlin Multiplatform 跨端 WebSocket 连接管理组件，提供心跳、自动重连、生命周期感知等能力"     # 组件介绍摘要，必填，用于市场首页展示

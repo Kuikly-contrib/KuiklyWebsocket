@@ -69,12 +69,21 @@ pod 'KuiklyWebsocketIOS', :git => 'https://github.com/Kuikly-contrib/KuiklyWebso
 
 ### 鸿蒙原生层
 
-1. 安装 HAR 包：
+1. 在 `build.ohos.gradle.kts`  中添加 KMP 依赖：
+```kotlin
+val commonMain by getting {
+    dependencies {
+        implementation("com.tencent.kuiklybase:KuiklyWebsocket:1.0.0-2.0.21-KBA-010")
+    }
+}
+```
+
+2. 安装 HAR 包：
 ```bash
 ohpm install @yuki8273/kuikly-websocket
 ```
 
-2. 在 `KuiklyViewDelegate` 中注册：
+3. 在 `KuiklyViewDelegate` 中注册：
 ```ets
 import { KRWebSocketModule } from '@yuki8273/kuikly-websocket'
 
