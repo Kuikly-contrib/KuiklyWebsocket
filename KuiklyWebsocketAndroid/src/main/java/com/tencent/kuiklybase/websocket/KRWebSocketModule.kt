@@ -208,4 +208,16 @@ class KRWebSocketModule : KuiklyRenderBaseModule() {
     private fun stopTimer(timerId: String) {
         timers.remove(timerId)?.let { mainHandler.removeCallbacks(it) }
     }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        timers.keys.toList().forEach { stopTimer(it) }
+        timerCallbacks.clear()
+        webSocket?.close(1000, "Module destroyed")
+        webSocket = null
+        client?.dispatcher.executorService.shutdown()
+        client = null
+        wsEventCallback = null
+        networkEventCallback = null
+    }
 }

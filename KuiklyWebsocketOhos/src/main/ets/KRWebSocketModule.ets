@@ -127,7 +127,6 @@ export class KRWebSocketModule extends KuiklyRenderBaseModule {
     })
 
     this.ws.on('message', (err, value) => {
-      console.info(`KRWebSocketModule: message event, err=${JSON.stringify(err)}`)
       if (!err || err.code === 0) {
         if (typeof value === 'string') {
           this.notifyEvent(this.wsEventCallback, 'message', value)

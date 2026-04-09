@@ -8,7 +8,7 @@
 
 #import "KRWebSocketModule.h"
 
-@interface KRWebSocketModule () <NSURLSessionDelegate>
+@interface KRWebSocketModule () <NSURLSessionDelegate, NSURLSessionWebSocketDelegate>
 
 @property (nonatomic, strong, nullable) NSURLSession *session;
 @property (nonatomic, strong, nullable) NSURLSessionWebSocketTask *webSocketTask;
@@ -57,9 +57,6 @@
 
     self.webSocketTask = [self.session webSocketTaskWithRequest:request];
     [self.webSocketTask resume];
-
-    // 连接成功后开始接收消息
-    [self notifyCallback:@"connected" data:@""];
     [self receiveMessage];
 }
 
@@ -202,6 +199,23 @@
             [self.timers removeObjectForKey:timerId];
         }
     });
+}
+
+#pragma mark - NSURLSessionWebSocketDelegate
+
+- (void)URLSession:(NSURLSession *)session webSocketTask:(NSURLSessionWebSocketTask *)webSocketTask didOpenWithProtocol:(NSString *)protocol {
+    [self notifyCallback:@"connected" data:@""];
+}
+
+- (void)URLSession:(NSURLSession *)session webSocketTask:(NSURLSessionWebSocketTask *)webSocketTask didCloseWithCode:(NSURLSessionWebSocketCloseCode)closeCode reason:(NSData *)reason {
+    NSString *reasonStr = reason ? [[NSString alloc] initWithData:reason encoding:NSUTF8StringEncoding] : @"";
+    NSDictionary *closeInfo = @{
+        @"code": @(closeCode),
+        @"reason": reasonStr ?: @""
+    };
+    NSData *jsonData = [NSJSONSerialization dataWithJSONObject:closeInfo options:0 error:nil];
+    NSString *jsonStr = [[NSString alloc] initWithData:jsonData encoding:NSUTF8StringEncoding];
+    [self notifyCallback:@"disconnected" data:jsonStr ?: @""];
 }
 
 #pragma mark - 回调通知
